@@ -7,14 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/klahr/zonventure/internal/adventure"
 	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/httpx"
+	"github.com/klahr/zonventure/internal/imageutil"
 	"github.com/klahr/zonventure/internal/mdx"
 )
 
@@ -25,20 +24,9 @@ import (
 // and store the blob alongside the page. The org-side read endpoints go
 // through the adventure.Library.
 
-// maxImageBytes is the per-upload size cap. Defaults to 5 MiB; an
-// operator can lower it for a small self-host box (or raise it for a
-// dedicated arranger machine) by setting ZV_MAX_IMAGE_BYTES. Anything
-// non-positive falls back to the default — the gate is "explicit
-// override or sane default", never "no cap".
-var maxImageBytes int64 = func() int64 {
-	const def int64 = 5 * 1024 * 1024
-	if s := os.Getenv("ZV_MAX_IMAGE_BYTES"); s != "" {
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
-			return n
-		}
-	}
-	return def
-}()
+// maxImageBytes is the per-upload size cap, ZV_MAX_IMAGE_BYTES or
+// 5 MiB; see imageutil.MaxUploadBytes.
+var maxImageBytes = imageutil.MaxUploadBytes
 
 // MaxImageBytes exposes the per-image upload cap to other packages
 // (currently the MCP set_adventure_icon tool, which validates the decoded

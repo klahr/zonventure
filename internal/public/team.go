@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,10 +25,6 @@ import (
 	"github.com/klahr/zonventure/internal/storage"
 	"github.com/klahr/zonventure/internal/ws"
 )
-
-// maxTeamAvatarBytes caps uploads from the share page. Matches the
-// admin-side limit so both entry points behave the same.
-const maxTeamAvatarBytes = 5 * 1024 * 1024
 
 // teamShareView is the data passed to the share-page template.
 type teamShareView struct {
@@ -302,41 +297,10 @@ func (h *Handlers) SetTeamAvatarByToken(w http.ResponseWriter, r *http.Request) 
 		httpx.JSON(w, http.StatusConflict, map[string]string{"error": "the team picture is fixed once your team has begun", "code": "team_started"})
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTeamAvatarBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxTeamAvatarBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxTeamAvatarBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxTeamAvatarBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxTeamAvatarBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	if !strings.HasPrefix(mime, "image/") {
-		httpx.Error(w, http.StatusBadRequest, "only image uploads are accepted")
-		return
-	}
-	shrunk, newMIME, err := imageutil.Shrink(data, imageutil.DefaultMaxDim)
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
-		return
-	}
-	data, mime = shrunk, newMIME
 	if err := h.Storage.PutTeamAvatar(r.Context(), teamID, data, mime); err != nil {
 		// teamByToken already proved the row exists; an ErrNotFound
 		// here means the team was deleted mid-upload — surface as 404.
@@ -344,7 +308,7 @@ func (h *Handlers) SetTeamAvatarByToken(w http.ResponseWriter, r *http.Request) 
 			httpx.Error(w, http.StatusNotFound, "team not found")
 			return
 		}
-		httpx.Error(w, http.StatusInternalServerError, "store failed: "+err.Error())
+		httpx.ServerErr(w, http.StatusInternalServerError, "store failed", err)
 		return
 	}
 	// Tell any listening run detail / live board that this team's

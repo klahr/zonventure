@@ -8,7 +8,6 @@ package admin
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -27,33 +26,8 @@ const avatarDim = 256
 // SetMyAvatar stores the caller's picture, scaled down and re-encoded.
 func (h *Handlers) SetMyAvatar(w http.ResponseWriter, r *http.Request) {
 	me, _ := auth.FromContext(r.Context())
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
-		return
-	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.JSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "the picture is too large", "code": "image_too_large"})
-		return
-	}
-	data, mime, err := imageutil.NormalizeUpload(data, hdr.Header.Get("Content-Type"), avatarDim)
-	if errors.Is(err, imageutil.ErrUnsupportedMIME) {
-		httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "use a PNG, JPEG, WebP or SVG picture", "code": "image_type"})
-		return
-	}
-	if err != nil {
-		httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "the picture could not be read", "code": "image_unreadable"})
+	data, mime, ok := imageutil.ReadUpload(w, r, avatarDim)
+	if !ok {
 		return
 	}
 	if err := h.Storage.PutUserAvatar(r.Context(), me.ID, data, mime); err != nil {

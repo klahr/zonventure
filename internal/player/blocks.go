@@ -10,7 +10,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -253,28 +252,12 @@ func (h *Handlers) PostPlayPhoto(w http.ResponseWriter, r *http.Request) {
 		writeRateLimited(w, retry)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBytes+1<<20)
-	if err := r.ParseMultipartForm(maxPhotoBytes); err != nil {
-		httpx.JSON(w, http.StatusRequestEntityTooLarge, playRefusal{Error: "the picture is too large", Code: "too_long"})
+	data, hdr, ok := httpx.ReadUpload(w, r, "file", maxPhotoBytes)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
 	if !strings.HasPrefix(hdr.Header.Get("Content-Type"), "image/") {
 		httpx.Error(w, http.StatusBadRequest, "only pictures are accepted")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxPhotoBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if len(data) > maxPhotoBytes {
-		httpx.JSON(w, http.StatusRequestEntityTooLarge, playRefusal{Error: "the picture is too large", Code: "too_long"})
 		return
 	}
 	tc, err := loadTeam(ctx, h.DB, slot)
@@ -294,7 +277,7 @@ func (h *Handlers) PostPlayPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	shrunk, mime, err := imageutil.Shrink(data, photoMaxDim)
 	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable picture: "+err.Error())
+		httpx.ServerErr(w, http.StatusBadRequest, "the picture could not be read", err)
 		return
 	}
 

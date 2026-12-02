@@ -3,7 +3,6 @@ package admin
 import (
 	"database/sql"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -27,48 +26,17 @@ func adventureAvatarURL(slug string) string {
 
 // SetAdventureAvatar stores the uploaded cover picture inline on the
 // adventures row. Same contract as SetTeamAvatar — multipart `file`
-// field, 5 MB cap, image/* only. Authorised via requireEditAdventure.
+// field, read through imageutil.ReadUpload. Authorised via
+// requireEditAdventure.
 func (h *Handlers) SetAdventureAvatar(w http.ResponseWriter, r *http.Request) {
 	slug := chi.URLParam(r, "slug")
 	if _, ok := h.requireEditAdventure(w, r, slug); !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	normalized, newMIME, err := imageutil.NormalizeUpload(data, mime, imageutil.DefaultMaxDim)
-	if errors.Is(err, imageutil.ErrUnsupportedMIME) {
-		httpx.Error(w, http.StatusBadRequest,
-			"only PNG, JPEG, WebP, or SVG covers are accepted")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
-		return
-	}
-	data, mime = normalized, newMIME
 	if held, err := HoldAdventureIcon(r.Context(), h.DB, slug, data, mime); err != nil || held {
 		if err != nil {
 			httpx.ServerErr(w, http.StatusInternalServerError, "store failed", err)
@@ -153,42 +121,10 @@ func (h *Handlers) SetEventCover(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.authorizeEvent(w, r, eventID); !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	normalized, newMIME, err := imageutil.NormalizeUpload(data, mime, imageutil.DefaultMaxDim)
-	if errors.Is(err, imageutil.ErrUnsupportedMIME) {
-		httpx.Error(w, http.StatusBadRequest,
-			"only PNG, JPEG, WebP, or SVG covers are accepted")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
-		return
-	}
-	data, mime = normalized, newMIME
 	if err := h.Storage.PutEventCover(r.Context(), eventID, data, mime); err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			httpx.Error(w, http.StatusNotFound, "event not found")

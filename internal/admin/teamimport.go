@@ -3,7 +3,6 @@ package admin
 import (
 	"bytes"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/klahr/zonventure/internal/httpx"
@@ -67,33 +66,8 @@ func (h *Handlers) ImportTeams(w http.ResponseWriter, r *http.Request) {
 	// overridable via ZV_MAX_IMAGE_BYTES. Roster files in this
 	// product are tens of KB; the cap is mostly a safety net
 	// against a hostile or accidental gigabyte upload.
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
-		return
-	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "file too large")
-		return
-	}
-	// io.LimitReader + the post-read length check is the same belt-
-	// and-braces pattern AddPageImage uses: hdr.Size is advisory
-	// (the client can lie), the LimitReader caps the actual byte
-	// count, and the >maxImageBytes check catches the "exactly at
-	// the limit + 1 byte" boundary case.
-	body, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(body)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "file too large")
+	body, hdr, ok := httpx.ReadUpload(w, r, "file", maxImageBytes)
+	if !ok {
 		return
 	}
 	mime := hdr.Header.Get("Content-Type")

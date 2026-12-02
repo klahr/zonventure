@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -286,42 +285,10 @@ func (h *Handlers) SetMyOrgLogo(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	normalized, newMIME, err := imageutil.NormalizeUpload(data, mime, imageutil.DefaultMaxDim)
-	if errors.Is(err, imageutil.ErrUnsupportedMIME) {
-		httpx.Error(w, http.StatusBadRequest,
-			"only PNG, JPEG, WebP, or SVG logos are accepted")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
-		return
-	}
-	data, mime = normalized, newMIME
 	// It shows at once; reviewed afterwards when the page is.
 	if err := h.noteOrgPicture(r.Context(), orgID, me.ID, "logo"); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "store failed", err)
@@ -370,41 +337,10 @@ func (h *Handlers) SetMyOrgCover(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	normalized, newMIME, err := imageutil.NormalizeUpload(data, mime, imageutil.DefaultMaxDim)
-	if errors.Is(err, imageutil.ErrUnsupportedMIME) {
-		httpx.Error(w, http.StatusBadRequest, "only PNG, JPEG, or WebP cover images are accepted")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
-		return
-	}
-	data, mime = normalized, newMIME
 	// It shows at once; reviewed afterwards when the page is.
 	if err := h.noteOrgPicture(r.Context(), orgID, me.ID, "cover"); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "store failed", err)

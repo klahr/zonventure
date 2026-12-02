@@ -1,9 +1,7 @@
 package player
 
 import (
-	"io"
 	"net/http"
-	"strings"
 
 	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/httpx"
@@ -17,10 +15,6 @@ import (
 // and fixed for them after, so the leaderboard, the organisers' view and
 // the recap keep one name and one picture throughout. Organisers can
 // still change them from the event page.
-
-// maxTeamAvatarBytes caps a team picture, as the share page and the
-// organisers' upload do.
-const maxTeamAvatarBytes = 5 * 1024 * 1024
 
 // CodeTeamStarted is the refusal code once the team has begun.
 const CodeTeamStarted = "team_started"
@@ -51,39 +45,15 @@ func teamAvatarURL(tc teamContext) string {
 }
 
 // SetMyTeamAvatar stores a picture for the calling player's team: a
-// multipart `file`, an image, at most 5 MB, shrunk as every upload is.
+// multipart `file`, read and normalised by imageutil.ReadUpload as every
+// picture upload is.
 func (h *Handlers) SetMyTeamAvatar(w http.ResponseWriter, r *http.Request) {
 	slot, _ := auth.SlotFromContext(r.Context())
 	if h.refuseOnceBegun(w, r, slot.TeamID) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTeamAvatarBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxTeamAvatarBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
-		return
-	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxTeamAvatarBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxTeamAvatarBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	if !strings.HasPrefix(hdr.Header.Get("Content-Type"), "image/") {
-		httpx.Error(w, http.StatusBadRequest, "only image uploads are accepted")
-		return
-	}
-	data, mime, err := imageutil.Shrink(data, imageutil.DefaultMaxDim)
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "unreadable image: "+err.Error())
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
 	if err := h.Storage.PutTeamAvatar(r.Context(), slot.TeamID, data, mime); err != nil {

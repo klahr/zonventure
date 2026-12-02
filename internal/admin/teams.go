@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -692,44 +691,10 @@ func (h *Handlers) SetTeamAvatar(w http.ResponseWriter, r *http.Request) {
 	if !h.teamEventOp(w, r.Context(), teamID, OpSetTeamAvatar) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
-	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
-		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
+	data, mime, ok := imageutil.ReadUpload(w, r, imageutil.DefaultMaxDim)
+	if !ok {
 		return
 	}
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		httpx.Error(w, http.StatusBadRequest, "file field required")
-		return
-	}
-	defer f.Close()
-	if hdr.Size > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "read failed")
-		return
-	}
-	if int64(len(data)) > maxImageBytes {
-		httpx.Error(w, http.StatusRequestEntityTooLarge, "image too large")
-		return
-	}
-	mime := hdr.Header.Get("Content-Type")
-	if !strings.HasPrefix(mime, "image/") {
-		httpx.Error(w, http.StatusBadRequest, "only image uploads are accepted")
-		return
-	}
-	shrunk, newMIME, err := imageutil.Shrink(data, imageutil.DefaultMaxDim)
-	if err != nil {
-		// Generic public message — the imageutil error text can carry
-		// decoder internals (offsets, codec names) that don't help the
-		// uploader and might leak format-detection state.
-		httpx.ServerErr(w, http.StatusBadRequest, "image could not be processed", err)
-		return
-	}
-	data, mime = shrunk, newMIME
 	if err := h.Storage.PutTeamAvatar(r.Context(), teamID, data, mime); err != nil {
 		// Pre-flight authorizeTeam already proved the team exists, so
 		// ErrNotFound here means a delete-team race; surface as 404.
