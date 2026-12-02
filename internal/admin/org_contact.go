@@ -54,9 +54,8 @@ func (h *Handlers) writeOrgContact(w http.ResponseWriter, r *http.Request, orgID
 //
 // PUT /api/admin/orgs/me/contact
 func (h *Handlers) SetMyOrgContact(w http.ResponseWriter, r *http.Request) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins change how it is contacted")
+	_, orgID, ok := requireOrgAdmin(w, r, "only an organisation's admins change how it is contacted")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -79,11 +78,11 @@ func (h *Handlers) SetMyOrgContact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.DB.ExecContext(r.Context(),
-		`UPDATE organizations SET contact_email = $2, time_zone = $3 WHERE id = $1`, *me.OrgID, contact, tz); err != nil {
+		`UPDATE organizations SET contact_email = $2, time_zone = $3 WHERE id = $1`, orgID, contact, tz); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "saving failed", err)
 		return
 	}
-	h.writeOrgContact(w, r, *me.OrgID)
+	h.writeOrgContact(w, r, orgID)
 }
 
 // orgContact is an organisation's contact address (emailtpl.ContactSQL),

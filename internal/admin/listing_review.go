@@ -195,14 +195,13 @@ func (h *Handlers) SubmitEventListing(w http.ResponseWriter, r *http.Request) {
 //
 // POST /api/admin/party-offers/{slug}/submit
 func (h *Handlers) SubmitPartyOffer(w http.ResponseWriter, r *http.Request) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins submit party offers")
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins submit party offers")
+	if !ok {
 		return
 	}
 	var offerID int64
 	err := h.DB.QueryRowContext(r.Context(), `SELECT id FROM party_offers WHERE org_id = $1 AND adventure_slug = $2`,
-		*me.OrgID, strings.TrimSpace(chi.URLParam(r, "slug"))).Scan(&offerID)
+		orgID, strings.TrimSpace(chi.URLParam(r, "slug"))).Scan(&offerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "save the offer first")
 		return

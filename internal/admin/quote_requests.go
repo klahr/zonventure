@@ -450,16 +450,10 @@ func (h *Handlers) mailQuoteRequest(ctx context.Context, id int64) {
 
 /* ---------------- Organiser: Requests ---------------- */
 
-// quoteAdminOrg is the caller's organisation, for its admins only:
-// requests hold customers' personal data.
-func quoteAdminOrg(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins see its requests")
-		return 0, false
-	}
-	return *me.OrgID, true
-}
+// quoteAdminsOnly is the 403 for a caller who isn't one of the
+// organisation's admins (requireOrgAdmin): requests hold customers'
+// personal data.
+const quoteAdminsOnly = "only an organisation's admins see its requests"
 
 type quoteRequestDTO struct {
 	ID        int64        `json:"id"`
@@ -494,7 +488,7 @@ func scanQuoteRequest(row interface{ Scan(...any) error }) (quoteRequestDTO, err
 //
 // GET /api/admin/requests
 func (h *Handlers) ListQuoteRequests(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := quoteAdminOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, quoteAdminsOnly)
 	if !ok {
 		return
 	}
@@ -561,7 +555,7 @@ func (h *Handlers) quoteRequestID(w http.ResponseWriter, r *http.Request, orgID 
 //
 // PATCH /api/admin/requests/{id}
 func (h *Handlers) UpdateQuoteRequest(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := quoteAdminOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, quoteAdminsOnly)
 	if !ok {
 		return
 	}
@@ -599,7 +593,7 @@ func (h *Handlers) UpdateQuoteRequest(w http.ResponseWriter, r *http.Request) {
 //
 // DELETE /api/admin/requests/{id}
 func (h *Handlers) DeleteQuoteRequest(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := quoteAdminOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, quoteAdminsOnly)
 	if !ok {
 		return
 	}
@@ -652,7 +646,7 @@ func (h *Handlers) writeQuoteSettings(w http.ResponseWriter, r *http.Request, or
 //
 // GET /api/admin/orgs/me/requests
 func (h *Handlers) GetMyQuoteSettings(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := quoteAdminOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, quoteAdminsOnly)
 	if !ok {
 		return
 	}
@@ -666,7 +660,7 @@ func (h *Handlers) GetMyQuoteSettings(w http.ResponseWriter, r *http.Request) {
 //
 // PUT /api/admin/orgs/me/requests
 func (h *Handlers) SetMyQuoteSettings(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := quoteAdminOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, quoteAdminsOnly)
 	if !ok {
 		return
 	}

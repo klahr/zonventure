@@ -32,7 +32,6 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/httpx"
 )
 
@@ -271,16 +270,6 @@ func (h *Handlers) openProposal(ctx context.Context, kind string, targetID int64
 	return &d, err
 }
 
-// myOrg is the caller's organisation, for its org admins.
-func myOrgAdmin(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return 0, false
-	}
-	return *me.OrgID, true
-}
-
 func (h *Handlers) writeProposal(w http.ResponseWriter, r *http.Request, kind string, target int64, gated bool) {
 	d, err := h.openProposal(r.Context(), kind, target)
 	if err != nil {
@@ -296,7 +285,7 @@ func (h *Handlers) writeProposal(w http.ResponseWriter, r *http.Request, kind st
 
 // GetMyOrgProposal is the organisation page's open proposal.
 func (h *Handlers) GetMyOrgProposal(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := myOrgAdmin(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins only")
 	if !ok {
 		return
 	}
@@ -307,7 +296,7 @@ func (h *Handlers) GetMyOrgProposal(w http.ResponseWriter, r *http.Request) {
 
 // SubmitMyOrgProposal sends the organisation page's proposal for review.
 func (h *Handlers) SubmitMyOrgProposal(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := myOrgAdmin(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins only")
 	if !ok {
 		return
 	}
@@ -316,7 +305,7 @@ func (h *Handlers) SubmitMyOrgProposal(w http.ResponseWriter, r *http.Request) {
 
 // DiscardMyOrgProposal drops the organisation page's open proposal.
 func (h *Handlers) DiscardMyOrgProposal(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := myOrgAdmin(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins only")
 	if !ok {
 		return
 	}
@@ -325,7 +314,7 @@ func (h *Handlers) DiscardMyOrgProposal(w http.ResponseWriter, r *http.Request) 
 
 // GetMyOrgProposalPicture writes a proposed logo (image) or cover.
 func (h *Handlers) GetMyOrgProposalPicture(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := myOrgAdmin(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins only")
 	if !ok {
 		return
 	}

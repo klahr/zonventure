@@ -3,7 +3,6 @@ package admin
 import (
 	"net/http"
 
-	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/httpx"
 	"github.com/klahr/zonventure/internal/logx"
 )
@@ -16,16 +15,10 @@ import (
 //
 //	PUT /api/admin/orgs/me/name {name}
 func (h *Handlers) SetMyOrgName(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	var req struct {
 		Name string `json:"name"`
 	}

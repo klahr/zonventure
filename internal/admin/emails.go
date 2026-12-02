@@ -368,9 +368,8 @@ type orgEmailRequest struct {
 // and the language of what it sends outside any event. Either may be
 // left out.
 func (h *Handlers) SetOrgEmailTheme(w http.ResponseWriter, r *http.Request) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins choose its emails' look")
+	_, orgID, ok := requireOrgAdmin(w, r, "only an organisation's admins choose its emails' look")
+	if !ok {
 		return
 	}
 	var req orgEmailRequest
@@ -382,7 +381,7 @@ func (h *Handlers) SetOrgEmailTheme(w http.ResponseWriter, r *http.Request) {
 			httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "unknown theme", "code": "theme_invalid"})
 			return
 		}
-		if _, err := h.DB.ExecContext(r.Context(), `UPDATE organizations SET email_theme = $2 WHERE id = $1`, *me.OrgID, *req.Theme); err != nil {
+		if _, err := h.DB.ExecContext(r.Context(), `UPDATE organizations SET email_theme = $2 WHERE id = $1`, orgID, *req.Theme); err != nil {
 			httpx.ServerErr(w, http.StatusInternalServerError, "saving failed", err)
 			return
 		}
@@ -392,7 +391,7 @@ func (h *Handlers) SetOrgEmailTheme(w http.ResponseWriter, r *http.Request) {
 			httpx.JSON(w, http.StatusBadRequest, map[string]string{"error": "emails are written in " + strings.Join(emailtpl.Languages, ", "), "code": "language_invalid"})
 			return
 		}
-		if _, err := h.DB.ExecContext(r.Context(), `UPDATE organizations SET language = $2 WHERE id = $1`, *me.OrgID, *req.Language); err != nil {
+		if _, err := h.DB.ExecContext(r.Context(), `UPDATE organizations SET language = $2 WHERE id = $1`, orgID, *req.Language); err != nil {
 			httpx.ServerErr(w, http.StatusInternalServerError, "saving failed", err)
 			return
 		}

@@ -153,6 +153,19 @@ func sameOrg(u auth.User, orgID int64) bool {
 	return u.OrgID != nil && *u.OrgID == orgID
 }
 
+// requireOrgAdmin answers 403 with msg unless the caller is signed in as
+// an admin of an organisation, and otherwise returns them with that
+// organisation's id. The one place the "caller must be org admin" rule
+// lives for the org's own (/me-style) endpoints.
+func requireOrgAdmin(w http.ResponseWriter, r *http.Request, msg string) (auth.User, int64, bool) {
+	me, ok := auth.FromContext(r.Context())
+	if !ok || me.OrgID == nil || *me.OrgID == 0 || me.Role != auth.RoleOrgAdmin {
+		httpx.Error(w, http.StatusForbidden, msg)
+		return me, 0, false
+	}
+	return me, *me.OrgID, true
+}
+
 // eventOrg loads the organization id for an event. Returns sql.ErrNoRows if the
 // event does not exist.
 func (h *Handlers) eventOrg(ctx context.Context, eventID int64) (int64, error) {

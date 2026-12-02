@@ -131,16 +131,10 @@ func (h *Handlers) GetMyOrgProfile(w http.ResponseWriter, r *http.Request) {
 // stays on its own endpoint so a quick tagline tweak doesn't risk
 // fat-fingering the URL. RoleOrgAdmin only.
 func (h *Handlers) SetMyOrgProfile(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	var req orgProfileDTO
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
@@ -288,16 +282,10 @@ func isValidHexColor(s string) bool {
 // upload to their own org. Same imageutil normalisation as the
 // admin-side handler — re-encoding kills polyglot uploads.
 func (h *Handlers) SetMyOrgLogo(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
 	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
 		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
@@ -357,16 +345,10 @@ func (h *Handlers) SetMyOrgLogo(w http.ResponseWriter, r *http.Request) {
 
 // DeleteMyOrgLogo clears the org's logo. RoleOrgAdmin only.
 func (h *Handlers) DeleteMyOrgLogo(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	if err := h.Storage.DeleteOrgLogo(r.Context(), orgID); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "clear failed")
 		return
@@ -384,16 +366,10 @@ func (h *Handlers) DeleteMyOrgLogo(w http.ResponseWriter, r *http.Request) {
 // polyglot upload and clamps dimensions to imageutil.DefaultMaxDim.
 // RoleOrgAdmin only.
 func (h *Handlers) SetMyOrgCover(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	r.Body = http.MaxBytesReader(w, r.Body, maxImageBytes+(1<<20))
 	if err := r.ParseMultipartForm(maxImageBytes); err != nil {
 		httpx.Error(w, http.StatusBadRequest, "bad multipart form")
@@ -453,16 +429,10 @@ func (h *Handlers) SetMyOrgCover(w http.ResponseWriter, r *http.Request) {
 // DeleteMyOrgCover clears the cover image so the landing falls back
 // to the no-image hero treatment. RoleOrgAdmin only.
 func (h *Handlers) DeleteMyOrgCover(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
-		return
-	}
-	orgID := *me.OrgID
 	if err := h.Storage.DeleteOrgCover(r.Context(), orgID); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "clear failed")
 		return

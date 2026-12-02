@@ -97,22 +97,16 @@ type billingDTO struct {
 	Cards    bool `json:"cards"`
 }
 
-// billingOrg is the caller's organisation, for its admins.
-func billingOrg(w http.ResponseWriter, r *http.Request) (auth.User, int64, bool) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins see its billing")
-		return me, 0, false
-	}
-	return me, *me.OrgID, true
-}
+// billingAdminsOnly is the 403 for a caller who isn't one of the
+// organisation's admins (requireOrgAdmin).
+const billingAdminsOnly = "only an organisation's admins see its billing"
 
 // GetMyBilling is the org's balance, how it pays, what it used this
 // month and its bills.
 //
 // GET /api/admin/orgs/me/billing
 func (h *Handlers) GetMyBilling(w http.ResponseWriter, r *http.Request) {
-	_, orgID, ok := billingOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}
@@ -223,7 +217,7 @@ func (h *Handlers) bills(ctx context.Context, cond string, args ...any) ([]billi
 //
 // PUT /api/admin/orgs/me/billing
 func (h *Handlers) SetMyBilling(w http.ResponseWriter, r *http.Request) {
-	_, orgID, ok := billingOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}
@@ -265,7 +259,7 @@ func (h *Handlers) billingURL(query string) string {
 //
 // POST /api/admin/orgs/me/billing/top-up
 func (h *Handlers) TopUpMyBalance(w http.ResponseWriter, r *http.Request) {
-	me, orgID, ok := billingOrg(w, r)
+	me, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}
@@ -395,7 +389,7 @@ func (h *Handlers) handleTopUpCompleted(ctx context.Context, event payments.Even
 //
 // POST /api/admin/orgs/me/billing/card
 func (h *Handlers) SaveMyCard(w http.ResponseWriter, r *http.Request) {
-	me, orgID, ok := billingOrg(w, r)
+	me, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}
@@ -457,7 +451,7 @@ func (h *Handlers) handleCardSaved(ctx context.Context, event payments.Event) er
 //
 // DELETE /api/admin/orgs/me/billing/card
 func (h *Handlers) RemoveMyCard(w http.ResponseWriter, r *http.Request) {
-	_, orgID, ok := billingOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}
@@ -474,7 +468,7 @@ func (h *Handlers) RemoveMyCard(w http.ResponseWriter, r *http.Request) {
 //
 // POST /api/admin/orgs/me/billing/pay
 func (h *Handlers) PayMyBills(w http.ResponseWriter, r *http.Request) {
-	_, orgID, ok := billingOrg(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, billingAdminsOnly)
 	if !ok {
 		return
 	}

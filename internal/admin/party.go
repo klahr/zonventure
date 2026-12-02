@@ -212,9 +212,8 @@ type putPartyOfferRequest struct {
 //
 // PUT /api/admin/party-offers/{slug}
 func (h *Handlers) PutPartyOffer(w http.ResponseWriter, r *http.Request) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins set party offers")
+	_, orgID, ok := requireOrgAdmin(w, r, "org admins set party offers")
+	if !ok {
 		return
 	}
 	slug := strings.TrimSpace(chi.URLParam(r, "slug"))
@@ -253,7 +252,7 @@ func (h *Handlers) PutPartyOffer(w http.ResponseWriter, r *http.Request) {
 		SELECT a.id FROM adventures a
 		WHERE a.slug = $1 AND (a.org_id = $2
 		   OR EXISTS (SELECT 1 FROM adventure_shares s WHERE s.adventure_slug = a.slug AND s.org_id = $2))
-	`, slug, *me.OrgID).Scan(&advID); err != nil {
+	`, slug, orgID).Scan(&advID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			httpx.Error(w, http.StatusNotFound, "no such adventure for your organisation")
 			return
@@ -292,7 +291,7 @@ func (h *Handlers) PutPartyOffer(w http.ResponseWriter, r *http.Request) {
 		SET enabled = EXCLUDED.enabled, base_cents = EXCLUDED.base_cents, per_kid_cents = EXCLUDED.per_kid_cents,
 		    currency = EXCLUDED.currency, max_kids = EXCLUDED.max_kids, blurb = EXCLUDED.blurb, name = EXCLUDED.name, updated_at = now()
 		RETURNING id
-	`, *me.OrgID, slug, req.Enabled, req.BaseCents, req.PerKidCents, req.Currency, req.MaxKids, blurb, name).Scan(&id); err != nil {
+	`, orgID, slug, req.Enabled, req.BaseCents, req.PerKidCents, req.Currency, req.MaxKids, blurb, name).Scan(&id); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "offer save failed", err)
 		return
 	}

@@ -163,15 +163,9 @@ func (h *Handlers) domainRow(ctx context.Context, orgID int64) (domainState, err
 	return d, nil
 }
 
-// orgAdminOnly answers 403 unless the caller is an admin of an organisation.
-func orgAdminOnly(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins set up its domain")
-		return 0, false
-	}
-	return *me.OrgID, true
-}
+// domainAdminsOnly is the 403 for a caller who isn't one of the
+// organisation's admins (requireOrgAdmin).
+const domainAdminsOnly = "only an organisation's admins set up its domain"
 
 // publicHost is the instance's own hostname (ZV_PUBLIC_URL's), "" on a
 // development instance, where *.localhost names stand in for
@@ -221,7 +215,7 @@ func (h *Handlers) ownZone(host string) bool {
 //
 // PUT /api/admin/orgs/me/domain
 func (h *Handlers) SetMyDomain(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := orgAdminOnly(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, domainAdminsOnly)
 	if !ok {
 		return
 	}
@@ -306,7 +300,7 @@ func (h *Handlers) CheckMyDomain(w http.ResponseWriter, r *http.Request) {
 //
 // DELETE /api/admin/orgs/me/domain
 func (h *Handlers) DeleteMyDomain(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := orgAdminOnly(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, domainAdminsOnly)
 	if !ok {
 		return
 	}
@@ -372,7 +366,7 @@ func allowSend(orgID int64) bool {
 //
 // POST /api/admin/orgs/me/domain/send
 func (h *Handlers) SendDomainInstructions(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := orgAdminOnly(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, domainAdminsOnly)
 	if !ok {
 		return
 	}
@@ -847,7 +841,7 @@ func (h *Handlers) writeDomainBrand(w http.ResponseWriter, r *http.Request, orgI
 //
 // PUT /api/admin/orgs/me/domain/brand
 func (h *Handlers) SetMyDomainBrand(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := orgAdminOnly(w, r)
+	_, orgID, ok := requireOrgAdmin(w, r, domainAdminsOnly)
 	if !ok {
 		return
 	}

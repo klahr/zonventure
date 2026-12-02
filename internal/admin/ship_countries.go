@@ -37,9 +37,8 @@ func (h *Handlers) GetMyShipCountries(w http.ResponseWriter, r *http.Request) {
 //
 // PUT /api/admin/orgs/me/ship-countries
 func (h *Handlers) SetMyShipCountries(w http.ResponseWriter, r *http.Request) {
-	me, _ := auth.FromContext(r.Context())
-	if me.OrgID == nil || me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "only an organisation's admins choose where it posts letters")
+	_, orgID, ok := requireOrgAdmin(w, r, "only an organisation's admins choose where it posts letters")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -64,7 +63,7 @@ func (h *Handlers) SetMyShipCountries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := h.DB.ExecContext(r.Context(),
-		`UPDATE organizations SET ship_countries = string_to_array($2, ',') WHERE id = $1`, *me.OrgID, strings.Join(countries, ",")); err != nil {
+		`UPDATE organizations SET ship_countries = string_to_array($2, ',') WHERE id = $1`, orgID, strings.Join(countries, ",")); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "saving failed", err)
 		return
 	}

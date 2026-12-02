@@ -353,14 +353,8 @@ func (h *Handlers) GetMyOrgSlug(w http.ResponseWriter, r *http.Request) {
 // reserved-word checks live in one place. Slug-already-taken
 // returns 409 so the caller can show "pick another" inline.
 func (h *Handlers) SetMyOrgSlug(w http.ResponseWriter, r *http.Request) {
-	me, ok := auth.FromContext(r.Context())
-	if !ok || me.OrgID == nil || *me.OrgID == 0 {
-		httpx.Error(w, http.StatusForbidden, "not in an organization")
-		return
-	}
-	orgID := *me.OrgID
-	if me.Role != auth.RoleOrgAdmin {
-		httpx.Error(w, http.StatusForbidden, "org admins only")
+	me, orgID, ok := requireOrgAdmin(w, r, "org admins only")
+	if !ok {
 		return
 	}
 	var req orgSlugDTO
