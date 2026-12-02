@@ -201,21 +201,7 @@ func New(cfg Config) http.Handler {
 	settings.LoadPricing(context.Background(), cfg.DB)
 	// Settings → Legal, once copied from the env vars it replaced;
 	// after that they are ignored.
-	copied := map[string]bool{}
-	for _, name := range settings.LoadLegal(context.Background(), cfg.DB, os.Getenv) {
-		copied[name] = true
-		log.Printf("%s copied to Settings → Legal; remove it from the env", name)
-	}
-	for _, name := range settings.LegalEnvVars() {
-		if !copied[name] && os.Getenv(name) != "" {
-			log.Printf("%s is no longer read: set it under Settings → Legal", name)
-		}
-	}
-	for _, name := range []string{"ZV_PRICE_PER_PLAYER_CENTS", "ZV_FREE_PLAYERS_PER_EVENT", "ZV_HOSTED_BLOCK_CENTS", "ZV_HOSTED_CURRENCY", "ZV_PLATFORM_FEE_PERCENT_BPS", "ZV_PLATFORM_FEE_FIXED_CENTS", "ZV_PLATFORM_FEE_MIN_CENTS"} {
-		if os.Getenv(name) != "" {
-			log.Printf("%s is no longer read: set prices under Settings → Pricing", name)
-		}
-	}
+	warnRetiredEnvVars(settings.LoadLegal(context.Background(), cfg.DB, os.Getenv))
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -318,63 +304,15 @@ func New(cfg Config) http.Handler {
 	playerH.Storage = store
 	importers := cfg.TeamImporters
 	if importers == nil {
-		// Bundled default set. Each format is a separate subpackage
-		// so an operator who wants to drop one (e.g. skip excelize
-		// to shave the dep) can construct their own registry and
-		// pass it via Config — the routes don't need to change.
-		importers = teamimport.New()
-		importers.Register(teamimportcsv.New())
-		importers.Register(teamimportods.New())
-		importers.Register(teamimportxlsx.New())
-		importers.Register(teamimportiofxml.New())
+		importers = defaultTeamImporters()
 	}
-	updateCtx := bgCtx
 	updateSvc := updates.NewService(updates.Config{
 		Version:      cfg.Version,
 		ChangelogURL: cfg.ChangelogURL,
 	})
-	updateSvc.Start(updateCtx)
+	updateSvc.Start(bgCtx)
 
-	// Pick a payments.Provider impl. The default is auto-discovery:
-	// Stripe when both Stripe credentials are set, else nil. The
-	// operator can override with PaymentsProvider — "simulated" is
-	// the dev-only impl that auto-confirms checkouts without
-	// touching real money.
-	var (
-		paymentProvider payments.Provider
-		simulatedProv   *simulatedprovider.Provider
-	)
-	// The policy (unknown name, simulated or a Stripe test key outside
-	// dev) lives in payments.ValidateProvider; cmd/server already ran
-	// it and exited cleanly, this repeat only guards other embedders.
-	if err := payments.ValidateProvider(cfg.PaymentsProvider, settings.IsDev(cfg.Env), cfg.StripeSecretKey, cfg.StripeWebhookSecret); err != nil {
-		panic(err.Error())
-	}
-	switch strings.ToLower(strings.TrimSpace(cfg.PaymentsProvider)) {
-	case "simulated":
-		// Auto-confirm posts the synthetic event back to the
-		// public webhook endpoint on the same origin so the
-		// existing dedupe + handler path runs end-to-end.
-		base := strings.TrimRight(cfg.PublicURL, "/")
-		if base == "" {
-			base = "http://127.0.0.1:8080"
-		}
-		simulatedProv = simulatedprovider.New(base + "/api/webhooks/stripe")
-		paymentProvider = simulatedProv
-	default: // "stripe" or "": ValidateProvider rejected anything else.
-		if p := stripeprovider.New(cfg.StripeSecretKey, cfg.StripeWebhookSecret); p != nil {
-			if !strings.HasPrefix(cfg.StripeSecretKey, "sk_") && !strings.HasPrefix(cfg.StripeSecretKey, "rk_") {
-				logx.Warn("payments.stripe.key", "msg", "ZV_STRIPE_SECRET_KEY does not look like a secret key (sk_… or rk_…): checkouts will fail at Stripe")
-			}
-			p.ConnectWebhookSecret = cfg.StripeConnectWebhookSecret
-			paymentProvider = p
-		} else if cfg.StripeSecretKey != "" || cfg.StripeWebhookSecret != "" || cfg.PaymentsProvider != "" {
-			logx.Warn("payments.stripe.incomplete", "msg", "Stripe needs both ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET; with one missing, paid checkout stays unavailable",
-				"secret_key_set", cfg.StripeSecretKey != "", "webhook_secret_set", cfg.StripeWebhookSecret != "")
-		} else {
-			logx.Warn("payments.not_configured", "msg", "ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET are not set: tickets and paid event passes can't be sold, only free and invoice flows work")
-		}
-	}
+	paymentProvider, simulatedProv := selectPaymentProvider(cfg)
 	// MailOutbox is the durable retry layer for transactional sends
 	// where a paid user must not be stranded by an SMTP blip
 	// (post-Stripe ticket fulfilment magic link). The worker drains
@@ -402,25 +340,7 @@ func New(cfg Config) http.Handler {
 		Updates:        updateSvc,
 		ConfirmLimiter: newSweptLimiter(bgCtx),
 	}
-	// Hosted events: finish idle games, end lapsed events, retry game
-	// summaries. See admin/hosted.go.
-	periodic.Start(bgCtx, time.Minute, adminH.SweepHosted)
-	// Public quiz trails: delete old drafts and ended trails, offer
-	// Keep it a week into play. See admin/trails_public.go.
-	periodic.Start(bgCtx, time.Hour, adminH.SweepTrails)
-	// The listing review log's head, mailed to platform admins daily
-	// when it moved: a copy outside the database.
-	periodic.Start(bgCtx, time.Hour, adminH.AnchorListingLog)
-	// Each event's results fingerprint, mailed to its organisation's
-	// admins once it is over: likewise.
-	periodic.Start(bgCtx, time.Hour, adminH.AnchorEventResults)
-	// The day-before reminder of a scheduled account deletion.
-	periodic.Start(bgCtx, time.Hour, adminH.SweepDeletionReminders)
-	// Organisations' own domains: DNS checks, going live, endings.
-	periodic.Start(bgCtx, time.Minute, adminH.SweepDomains)
-	// Paying for teams: monthly bills on the 1st, card retries, low
-	// balance warnings. See admin/billing.go.
-	periodic.Start(bgCtx, time.Hour, adminH.SweepBilling)
+	startSweepers(bgCtx, adminH)
 	playerH.ActivateVoucher = adminH.ActivateVoucherCode
 	publicH := &public.Handlers{
 		DB: cfg.DB, Lib: cfg.Library, Hub: hub, Storage: store, PublicURL: cfg.PublicURL, Engine: playerH.Engine,
@@ -475,6 +395,112 @@ func New(cfg Config) http.Handler {
 	warnShadowedOverridePages(r)
 
 	return r
+}
+
+// retiredPricingEnvVars set prices before Settings → Pricing did.
+var retiredPricingEnvVars = []string{"ZV_PRICE_PER_PLAYER_CENTS", "ZV_FREE_PLAYERS_PER_EVENT", "ZV_HOSTED_BLOCK_CENTS", "ZV_HOSTED_CURRENCY", "ZV_PLATFORM_FEE_PERCENT_BPS", "ZV_PLATFORM_FEE_FIXED_CENTS", "ZV_PLATFORM_FEE_MIN_CENTS"}
+
+// warnRetiredEnvVars logs the env vars that are set but no longer read,
+// so an operator isn't silently charged or shown something else.
+// copiedLegal names the legal env vars settings.LoadLegal just copied
+// into Settings → Legal.
+func warnRetiredEnvVars(copiedLegal []string) {
+	copied := map[string]bool{}
+	for _, name := range copiedLegal {
+		copied[name] = true
+		log.Printf("%s copied to Settings → Legal; remove it from the env", name)
+	}
+	for _, name := range settings.LegalEnvVars() {
+		if !copied[name] && os.Getenv(name) != "" {
+			log.Printf("%s is no longer read: set it under Settings → Legal", name)
+		}
+	}
+	for _, name := range retiredPricingEnvVars {
+		if os.Getenv(name) != "" {
+			log.Printf("%s is no longer read: set prices under Settings → Pricing", name)
+		}
+	}
+}
+
+// defaultTeamImporters is the bundled roster-format set. Each format is
+// a separate subpackage so an operator who wants to drop one (e.g. skip
+// excelize to shave the dep) can construct their own registry and pass
+// it via Config — the routes don't need to change.
+func defaultTeamImporters() *teamimport.Registry {
+	r := teamimport.New()
+	r.Register(teamimportcsv.New())
+	r.Register(teamimportods.New())
+	r.Register(teamimportxlsx.New())
+	r.Register(teamimportiofxml.New())
+	return r
+}
+
+// selectPaymentProvider picks the payments.Provider impl. The default
+// is auto-discovery: Stripe when both Stripe credentials are set, else
+// nil. The operator can override with PaymentsProvider — "simulated"
+// is the dev-only impl that auto-confirms checkouts without touching
+// real money; it is also returned on its own (nil otherwise) for the
+// routes that drive it.
+func selectPaymentProvider(cfg Config) (payments.Provider, *simulatedprovider.Provider) {
+	// The policy (unknown name, simulated or a Stripe test key outside
+	// dev) lives in payments.ValidateProvider; cmd/server already ran
+	// it and exited cleanly, this repeat only guards other embedders.
+	if err := payments.ValidateProvider(cfg.PaymentsProvider, settings.IsDev(cfg.Env), cfg.StripeSecretKey, cfg.StripeWebhookSecret); err != nil {
+		panic(err.Error())
+	}
+	if strings.ToLower(strings.TrimSpace(cfg.PaymentsProvider)) == "simulated" {
+		// Auto-confirm posts the synthetic event back to the
+		// public webhook endpoint on the same origin so the
+		// existing dedupe + handler path runs end-to-end.
+		base := strings.TrimRight(cfg.PublicURL, "/")
+		if base == "" {
+			base = "http://127.0.0.1:8080"
+		}
+		sim := simulatedprovider.New(base + "/api/webhooks/stripe")
+		return sim, sim
+	}
+	// "stripe" or "": ValidateProvider rejected anything else.
+	p := stripeprovider.New(cfg.StripeSecretKey, cfg.StripeWebhookSecret)
+	switch {
+	case p != nil:
+		if !strings.HasPrefix(cfg.StripeSecretKey, "sk_") && !strings.HasPrefix(cfg.StripeSecretKey, "rk_") {
+			logx.Warn("payments.stripe.key", "msg", "ZV_STRIPE_SECRET_KEY does not look like a secret key (sk_… or rk_…): checkouts will fail at Stripe")
+		}
+		p.ConnectWebhookSecret = cfg.StripeConnectWebhookSecret
+		return p, nil
+	case cfg.StripeSecretKey != "" || cfg.StripeWebhookSecret != "" || cfg.PaymentsProvider != "":
+		logx.Warn("payments.stripe.incomplete", "msg", "Stripe needs both ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET; with one missing, paid checkout stays unavailable",
+			"secret_key_set", cfg.StripeSecretKey != "", "webhook_secret_set", cfg.StripeWebhookSecret != "")
+	default:
+		logx.Warn("payments.not_configured", "msg", "ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET are not set: tickets and paid event passes can't be sold, only free and invoice flows work")
+	}
+	// A plain nil, not a typed-nil *stripeprovider.Provider, so callers'
+	// provider != nil checks stay honest.
+	return nil, nil
+}
+
+// startSweepers starts the admin handlers' periodic background jobs,
+// each living until ctx is done.
+func startSweepers(ctx context.Context, adminH *admin.Handlers) {
+	// Hosted events: finish idle games, end lapsed events, retry game
+	// summaries. See admin/hosted.go.
+	periodic.Start(ctx, time.Minute, adminH.SweepHosted)
+	// Public quiz trails: delete old drafts and ended trails, offer
+	// Keep it a week into play. See admin/trails_public.go.
+	periodic.Start(ctx, time.Hour, adminH.SweepTrails)
+	// The listing review log's head, mailed to platform admins daily
+	// when it moved: a copy outside the database.
+	periodic.Start(ctx, time.Hour, adminH.AnchorListingLog)
+	// Each event's results fingerprint, mailed to its organisation's
+	// admins once it is over: likewise.
+	periodic.Start(ctx, time.Hour, adminH.AnchorEventResults)
+	// The day-before reminder of a scheduled account deletion.
+	periodic.Start(ctx, time.Hour, adminH.SweepDeletionReminders)
+	// Organisations' own domains: DNS checks, going live, endings.
+	periodic.Start(ctx, time.Minute, adminH.SweepDomains)
+	// Paying for teams: monthly bills on the 1st, card retries, low
+	// balance warnings. See admin/billing.go.
+	periodic.Start(ctx, time.Hour, adminH.SweepBilling)
 }
 
 // routesEnv bundles the dependencies that route helpers in

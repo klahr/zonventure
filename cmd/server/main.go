@@ -162,28 +162,12 @@ func main() {
 	// Backup / restore run before db.Open so the app's connection pool
 	// and migration logic don't fight with the dump or replay. Both are
 	// terminal — the process exits as soon as the operation finishes.
-	if *backupFlag {
-		if err := runBackup(connStr, os.Stdout); err != nil {
-			log.Fatalf("%v", err)
-		}
-		return
-	}
-	if *restoreFlag {
-		if err := runRestore(connStr, os.Stdin); err != nil {
-			log.Fatalf("%v", err)
-		}
-		return
-	}
-	if *exportOrgFlag > 0 {
-		if err := runExportOrg(connStr, *exportOrgFlag, os.Stdout); err != nil {
-			log.Fatalf("%v", err)
-		}
-		return
-	}
-	if *importOrgFlag {
-		if err := runImportOrg(connStr, os.Stdin); err != nil {
-			log.Fatalf("%v", err)
-		}
+	if runOneShot(connStr, oneShotFlags{
+		backup:    *backupFlag,
+		restore:   *restoreFlag,
+		exportOrg: *exportOrgFlag,
+		importOrg: *importOrgFlag,
+	}) {
 		return
 	}
 
@@ -199,51 +183,14 @@ func main() {
 	// Seeds run in a fixed order (admin → arranger → adventure → full demo)
 	// so `make seed` can combine flags in one invocation. If any seed
 	// flag is set the server exits without starting the listener.
-	seeded := false
-	if *seedAdmin != "" {
-		if err := seedAdminUser(sqlDB, *seedAdmin); err != nil {
-			log.Fatalf("seed admin: %v", err)
-		}
-		log.Printf("admin user ready")
-		seeded = true
-	}
-	if *seedArranger != "" {
-		if err := seedArrangerUser(sqlDB, *seedArranger); err != nil {
-			log.Fatalf("seed arranger: %v", err)
-		}
-		log.Printf("arranger ready in org Arrangers")
-		seeded = true
-	}
-	if *seedPublisher != "" {
-		if err := seedPublisherUser(sqlDB, *seedPublisher); err != nil {
-			log.Fatalf("seed publisher: %v", err)
-		}
-		log.Printf("publisher ready in the catalog publisher org")
-		seeded = true
-	}
-	if *seedDemoAdvFlag {
-		if err := seedDemoAdventure(sqlDB); err != nil {
-			log.Fatalf("seed demo adventure: %v", err)
-		}
-		log.Printf("demo adventure ready")
-		seeded = true
-	}
-	if *seedDemoFlag {
-		if err := seedDemo(context.Background(), sqlDB); err != nil {
-			log.Fatalf("seed demo: %v", err)
-		}
-		log.Printf(`demo data installed. Log in at /arrange as admin/admin, boss/s3cret (org_admin) or jane/jane (org_member). Players use per-slot magic links — copy them from Events → Event #1 → Edit team.`)
-		seeded = true
-	}
-	if *revokeFlag != "" {
-		n, err := revokeSessions(sqlDB, *revokeFlag)
-		if err != nil {
-			log.Fatalf("revoke sessions: %v", err)
-		}
-		log.Printf("revoked %d session row(s) for target %q", n, *revokeFlag)
-		seeded = true
-	}
-	if seeded {
+	if runSeeds(sqlDB, seedFlags{
+		admin:         *seedAdmin,
+		arranger:      *seedArranger,
+		publisher:     *seedPublisher,
+		demoAdventure: *seedDemoAdvFlag,
+		demo:          *seedDemoFlag,
+		revoke:        *revokeFlag,
+	}) {
 		return
 	}
 
@@ -297,43 +244,7 @@ func main() {
 	if totpKey != nil && !totpKeyOpensStored(sqlDB, totpKey) {
 		logx.Warn("auth.totp_key.mismatch", "msg", "ZV_TOTP_KEY does not decrypt the stored two-factor secrets: users who set up 2FA can't sign in; restore the key they were enrolled with")
 	}
-	// Optional ZV_OIDC_*: when ZV_OIDC_ENABLED=1 we attempt OpenID
-	// Connect discovery against the configured issuer at boot. A config
-	// error is fatal so a misconfigured env file fails loudly; a failed
-	// discovery only hides SSO until a background retry succeeds. Disabled
-	// (the default) leaves SSO endpoints 404'd and the login UI hides
-	// the SSO button.
-	oidcCfg := auth.OIDCConfig{
-		Enabled:      envTruthy("ZV_OIDC_ENABLED"),
-		Issuer:       os.Getenv("ZV_OIDC_ISSUER"),
-		ClientID:     os.Getenv("ZV_OIDC_CLIENT_ID"),
-		ClientSecret: os.Getenv("ZV_OIDC_CLIENT_SECRET"),
-		HostedDomain: os.Getenv("ZV_OIDC_HOSTED_DOMAIN"),
-		RedirectURL:  os.Getenv("ZV_OIDC_REDIRECT_URL"),
-		OrgName:      os.Getenv("ZV_OIDC_ORG_NAME"),
-		Open:         envTruthy("ZV_OIDC_OPEN"),
-		ButtonLabel:  os.Getenv("ZV_OIDC_BUTTON_LABEL"),
-		ProviderName: os.Getenv("ZV_OIDC_PROVIDER_NAME"),
-	}
-	oidcClient, err := auth.NewOIDC(context.Background(), oidcCfg)
-	if err != nil {
-		// logx rather than log.Fatalf, so the line honours ZV_LOG_FORMAT.
-		logx.Error("auth.oidc.config", "err", err.Error())
-		os.Exit(1)
-	}
-	if oidcClient.Enabled() {
-		logx.Info("auth.oidc.ready", "issuer", oidcCfg.Issuer, "hosted_domain", oidcCfg.HostedDomain)
-	}
-	if oidcClient.Configured() && !oidcCfg.Open && strings.TrimSpace(oidcCfg.HostedDomain) == "" {
-		logx.Warn("auth.oidc.no_hosted_domain", "msg", "ZV_OIDC_HOSTED_DOMAIN is empty: anyone the issuer signs in gets an account; use a tenant-scoped issuer or set it")
-	}
-	if oidcClient.Configured() && oidcRedirectMismatch(oidcCfg.RedirectURL, *publicURL) {
-		logx.Warn("auth.oidc.redirect_url", "redirect_url", oidcCfg.RedirectURL, "public_url", *publicURL,
-			"msg", "ZV_OIDC_REDIRECT_URL should be ZV_PUBLIC_URL followed by /auth/oidc/callback: the identity provider sends users back to it, so sign-in fails there")
-	}
-	if !oidcClient.Configured() && (oidcCfg.Issuer != "" || oidcCfg.ClientID != "") {
-		logx.Warn("auth.oidc.disabled", "msg", "ZV_OIDC_* settings are present but ZV_OIDC_ENABLED is not set to 1: SSO stays off")
-	}
+	oidcClient := loadOIDC(*publicURL)
 	if err := payments.ValidateProvider(os.Getenv("ZV_PAYMENTS_PROVIDER"), settings.IsDevEnv(),
 		os.Getenv("ZV_STRIPE_SECRET_KEY"), os.Getenv("ZV_STRIPE_WEBHOOK_SECRET")); err != nil {
 		logx.Error("payments.config", "err", err.Error())
@@ -512,6 +423,133 @@ func main() {
 	case <-time.After(35 * time.Second):
 		logx.Warn("effects.shutdown.timeout")
 	}
+}
+
+// oneShotFlags are the terminal database operations that run instead
+// of the server.
+type oneShotFlags struct {
+	backup, restore, importOrg bool
+	exportOrg                  int64
+}
+
+// runOneShot runs the first requested one-shot operation against
+// connStr, exiting fatally on failure. It reports whether one ran, in
+// which case the caller should exit without starting the server.
+func runOneShot(connStr string, f oneShotFlags) bool {
+	ops := []struct {
+		on  bool
+		run func() error
+	}{
+		{f.backup, func() error { return runBackup(connStr, os.Stdout) }},
+		{f.restore, func() error { return runRestore(connStr, os.Stdin) }},
+		{f.exportOrg > 0, func() error { return runExportOrg(connStr, f.exportOrg, os.Stdout) }},
+		{f.importOrg, func() error { return runImportOrg(connStr, os.Stdin) }},
+	}
+	for _, op := range ops {
+		if op.on {
+			if err := op.run(); err != nil {
+				log.Fatalf("%v", err)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// seedFlags are the seed and session-revoke flags; each runs instead
+// of the server.
+type seedFlags struct {
+	admin, arranger, publisher string
+	demoAdventure, demo        bool
+	revoke                     string
+}
+
+// runSeeds runs every requested seed in a fixed order (admin →
+// arranger → publisher → adventure → full demo → revoke), exiting
+// fatally on the first failure. It reports whether any ran, in which
+// case the caller should exit without starting the server.
+func runSeeds(d *sql.DB, f seedFlags) bool {
+	steps := []struct {
+		on   bool
+		name string
+		run  func() (string, error)
+	}{
+		{f.admin != "", "seed admin", func() (string, error) {
+			return "admin user ready", seedAdminUser(d, f.admin)
+		}},
+		{f.arranger != "", "seed arranger", func() (string, error) {
+			return "arranger ready in org Arrangers", seedArrangerUser(d, f.arranger)
+		}},
+		{f.publisher != "", "seed publisher", func() (string, error) {
+			return "publisher ready in the catalog publisher org", seedPublisherUser(d, f.publisher)
+		}},
+		{f.demoAdventure, "seed demo adventure", func() (string, error) {
+			return "demo adventure ready", seedDemoAdventure(d)
+		}},
+		{f.demo, "seed demo", func() (string, error) {
+			return `demo data installed. Log in at /arrange as admin/admin, boss/s3cret (org_admin) or jane/jane (org_member). Players use per-slot magic links — copy them from Events → Event #1 → Edit team.`,
+				seedDemo(context.Background(), d)
+		}},
+		{f.revoke != "", "revoke sessions", func() (string, error) {
+			n, err := revokeSessions(d, f.revoke)
+			return fmt.Sprintf("revoked %d session row(s) for target %q", n, f.revoke), err
+		}},
+	}
+	ran := false
+	for _, s := range steps {
+		if !s.on {
+			continue
+		}
+		msg, err := s.run()
+		if err != nil {
+			log.Fatalf("%s: %v", s.name, err)
+		}
+		log.Print(msg)
+		ran = true
+	}
+	return ran
+}
+
+// loadOIDC builds the SSO client from ZV_OIDC_*. When ZV_OIDC_ENABLED=1
+// it attempts OpenID Connect discovery against the configured issuer.
+// A config error exits the process so a misconfigured env file fails
+// loudly; a failed discovery only hides SSO until a background retry
+// succeeds. Disabled (the default) leaves SSO endpoints 404'd and the
+// login UI hides the SSO button. publicURL is used to check the
+// redirect URL.
+func loadOIDC(publicURL string) *auth.OIDC {
+	cfg := auth.OIDCConfig{
+		Enabled:      envTruthy("ZV_OIDC_ENABLED"),
+		Issuer:       os.Getenv("ZV_OIDC_ISSUER"),
+		ClientID:     os.Getenv("ZV_OIDC_CLIENT_ID"),
+		ClientSecret: os.Getenv("ZV_OIDC_CLIENT_SECRET"),
+		HostedDomain: os.Getenv("ZV_OIDC_HOSTED_DOMAIN"),
+		RedirectURL:  os.Getenv("ZV_OIDC_REDIRECT_URL"),
+		OrgName:      os.Getenv("ZV_OIDC_ORG_NAME"),
+		Open:         envTruthy("ZV_OIDC_OPEN"),
+		ButtonLabel:  os.Getenv("ZV_OIDC_BUTTON_LABEL"),
+		ProviderName: os.Getenv("ZV_OIDC_PROVIDER_NAME"),
+	}
+	client, err := auth.NewOIDC(context.Background(), cfg)
+	if err != nil {
+		// logx rather than log.Fatalf, so the line honours ZV_LOG_FORMAT.
+		logx.Error("auth.oidc.config", "err", err.Error())
+		os.Exit(1)
+	}
+	if client.Enabled() {
+		logx.Info("auth.oidc.ready", "issuer", cfg.Issuer, "hosted_domain", cfg.HostedDomain)
+	}
+	if client.Configured() && !cfg.Open && strings.TrimSpace(cfg.HostedDomain) == "" {
+		logx.Warn("auth.oidc.no_hosted_domain", "msg", "ZV_OIDC_HOSTED_DOMAIN is empty: anyone the issuer signs in gets an account; use a tenant-scoped issuer or set it")
+	}
+	if client.Configured() && oidcRedirectMismatch(cfg.RedirectURL, publicURL) {
+		logx.Warn("auth.oidc.redirect_url", "redirect_url", cfg.RedirectURL, "public_url", publicURL,
+			"msg", "ZV_OIDC_REDIRECT_URL should be ZV_PUBLIC_URL followed by /auth/oidc/callback: the identity provider sends users back to it, so sign-in fails there")
+	}
+	if !client.Configured() && (cfg.Issuer != "" || cfg.ClientID != "") {
+		logx.Warn("auth.oidc.disabled", "msg", "ZV_OIDC_* settings are present but ZV_OIDC_ENABLED is not set to 1: SSO stays off")
+	}
+	return client
 }
 
 // describeComponents builds the snapshot of pluggable seams the
