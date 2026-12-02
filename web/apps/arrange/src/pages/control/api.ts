@@ -1,4 +1,4 @@
-import { get, post } from "@zonventure/api";
+import { get, post, confirmPassword } from "@zonventure/api";
 import type { Zone } from "@zonventure/graph";
 import type { Message, Photo, TeamGroup } from "../event/api.ts";
 
@@ -83,18 +83,18 @@ export interface Activity {
 
 const ev = (id: number) => `/api/admin/events/${id}`;
 
-export const getDetail = (id: number, signal?: AbortSignal) => get<EventDetail>(ev(id), signal ? { signal } : {});
+export const getDetail = (id: number, signal?: AbortSignal) => get<EventDetail>(ev(id), { signal });
 export const getTracks = (id: number, signal?: AbortSignal) =>
-  get<{ tracks: Track[] | null }>(ev(id) + "/tracks", signal ? { signal } : {}).then((r) => r.tracks ?? []);
+  get<{ tracks: Track[] | null }>(ev(id) + "/tracks", { signal }).then((r) => r.tracks ?? []);
 export const getActivity = (id: number, signal?: AbortSignal) =>
-  get<{ events: Activity[] | null }>(ev(id) + "/activity", signal ? { signal } : {}).then((r) => r.events ?? []);
+  get<{ events: Activity[] | null }>(ev(id) + "/activity", { signal }).then((r) => r.events ?? []);
 export const getMessages = (id: number, signal?: AbortSignal) =>
-  get<{ messages: Message[] | null }>(ev(id) + "/messages", signal ? { signal } : {});
+  get<{ messages: Message[] | null }>(ev(id) + "/messages", { signal });
 export const getPhotos = (id: number, signal?: AbortSignal) =>
-  get<{ photos: Photo[] | null; challenges?: number }>(ev(id) + "/photos", signal ? { signal } : {});
+  get<{ photos: Photo[] | null; challenges?: number }>(ev(id) + "/photos", { signal });
 
 export const transition = (id: number, action: "pause" | "resume") => post<void>(`${ev(id)}/${action}`);
-export const cancelEvent = (id: number, password: string) => post<void>(`${ev(id)}/cancel`, undefined, { headers: { "X-Confirm-Password": password } });
-export const endEvent = (id: number, password: string) => post<void>(`${ev(id)}/end`, undefined, { headers: { "X-Confirm-Password": password } });
+export const cancelEvent = (id: number, password: string) => post<void>(`${ev(id)}/cancel`, undefined, confirmPassword(password));
+export const endEvent = (id: number, password: string) => post<void>(`${ev(id)}/end`, undefined, confirmPassword(password));
 export const withdrawTeam = (teamId: number) => post<unknown>(`/api/admin/teams/${teamId}/withdraw`);
 export const unwithdrawTeam = (teamId: number) => post<unknown>(`/api/admin/teams/${teamId}/unwithdraw`);

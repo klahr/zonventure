@@ -1,4 +1,4 @@
-import { get, post, patch, request, type Whoami } from "@zonventure/api";
+import { get, post, patch, type Whoami, upload } from "@zonventure/api";
 import type { ListingReviewState } from "../../ui/listingStatus.tsx";
 
 /** internal/admin/handlers.go: eventDTO (list rows). */
@@ -64,7 +64,6 @@ export interface Assignment {
   event_id?: number;
 }
 
-const opts = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 /**
  * publicForSale: false = events, true = self-guided, undefined = both;
@@ -74,14 +73,14 @@ export const listEvents = (publicForSale?: boolean, signal?: AbortSignal, party?
   const q = new URLSearchParams();
   if (publicForSale !== undefined) q.set("public_for_sale", String(publicForSale));
   if (party !== undefined) q.set("party", String(party));
-  return get<{ events: EventRow[] }>("/api/admin/events" + (q.size ? `?${q}` : ""), opts(signal)).then((r) => r.events ?? []);
+  return get<{ events: EventRow[] }>("/api/admin/events" + (q.size ? `?${q}` : ""), { signal }).then((r) => r.events ?? []);
 };
 
 export const listAdventures = (signal?: AbortSignal) =>
-  get<{ adventures: AdventureRow[] }>("/api/admin/adventures", opts(signal)).then((r) => r.adventures ?? []);
+  get<{ adventures: AdventureRow[] }>("/api/admin/adventures", { signal }).then((r) => r.adventures ?? []);
 
 export const listAssignments = (signal?: AbortSignal) =>
-  get<{ assignments: Assignment[] }>("/api/admin/assignments", opts(signal)).then((r) => r.assignments ?? []);
+  get<{ assignments: Assignment[] }>("/api/admin/assignments", { signal }).then((r) => r.assignments ?? []);
 
 export interface CreateEventBody {
   name: string;
@@ -102,11 +101,7 @@ export const startEvent = (eventId: number) => post<void>(`/api/admin/events/${e
 
 export const updateEvent = (eventId: number, body: Record<string, unknown>) => patch<void>(`/api/admin/events/${eventId}`, body);
 
-export function uploadEventCover(eventId: number, file: File) {
-  const form = new FormData();
-  form.append("file", file);
-  return request<unknown>(`/api/admin/events/${eventId}/cover`, { method: "POST", form });
-}
+export const uploadEventCover = (eventId: number, file: File) => upload<unknown>(`/api/admin/events/${eventId}/cover`, file);
 
 /** internal/auth/handlers.go: Pricing, on whoami: what a team costs. */
 export interface Pricing {

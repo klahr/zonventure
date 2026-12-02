@@ -85,7 +85,8 @@ export function csrfToken(): string {
 export interface RequestOptions {
   method?: string;
   body?: unknown;
-  signal?: AbortSignal;
+  /** Undefined is accepted (and ignored) so callers can pass `{ signal }` as-is. */
+  signal?: AbortSignal | undefined;
   headers?: Record<string, string>;
   /** A multipart body. The browser sets its Content-Type. */
   form?: FormData;
@@ -184,3 +185,22 @@ const withBody =
 export const post = withBody("POST");
 export const put = withBody("PUT");
 export const patch = withBody("PATCH");
+
+export interface UploadOptions {
+  /** The filename sent with the part, for a Blob that has none. */
+  name?: string;
+  /** Extra form fields, appended before the file. */
+  fields?: Record<string, string>;
+}
+
+/** POST one file as the multipart field "file". */
+export function upload<T>(path: string, file: Blob, opts: UploadOptions = {}): Promise<T> {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(opts.fields ?? {})) form.append(k, v);
+  if (opts.name !== undefined) form.append("file", file, opts.name);
+  else form.append("file", file);
+  return request<T>(path, { method: "POST", form });
+}
+
+/** The header a destructive action carries so the server can re-check the user's password. */
+export const confirmPassword = (password: string) => ({ headers: { "X-Confirm-Password": password } });

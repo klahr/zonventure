@@ -1,8 +1,7 @@
-import { get, patch, post, put, request, type Membership, type Whoami } from "@zonventure/api";
+import { get, patch, post, put, request, type Membership, type Whoami, upload } from "@zonventure/api";
 import { outline, type Graph } from "@zonventure/graph";
 
 const adv = (slug: string) => `/api/admin/adventures/${encodeURIComponent(slug)}`;
-const opt = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 /** internal/admin/handlers.go: adventureDTO */
 export interface AdventureRow {
@@ -149,18 +148,18 @@ export interface Brief {
 }
 
 export const listAdventures = (signal?: AbortSignal) =>
-  get<{ adventures: AdventureRow[] }>("/api/admin/adventures", opt(signal)).then((r) => r.adventures ?? []);
+  get<{ adventures: AdventureRow[] }>("/api/admin/adventures", { signal }).then((r) => r.adventures ?? []);
 
 export const listAssignments = (signal?: AbortSignal) =>
-  get<{ assignments: Assignment[] }>("/api/admin/assignments", opt(signal)).then((r) => r.assignments ?? []);
+  get<{ assignments: Assignment[] }>("/api/admin/assignments", { signal }).then((r) => r.assignments ?? []);
 
-export const getAdventure = (slug: string, signal?: AbortSignal) => get<AdventureDetail>(adv(slug), opt(signal));
+export const getAdventure = (slug: string, signal?: AbortSignal) => get<AdventureDetail>(adv(slug), { signal });
 
-export const getEdit = (slug: string, signal?: AbortSignal) => get<AdventureEdit>(adv(slug) + "/edit", opt(signal));
+export const getEdit = (slug: string, signal?: AbortSignal) => get<AdventureEdit>(adv(slug) + "/edit", { signal });
 
 /** The draft graph's nodes and what is published, for an adventure made in the designer. */
 export const getGraphState = (slug: string, signal?: AbortSignal) =>
-  get<{ envelope?: { graph?: Graph }; published?: { version: number } }>(adv(slug) + "/graph", opt(signal));
+  get<{ envelope?: { graph?: Graph }; published?: { version: number } }>(adv(slug) + "/graph", { signal });
 
 /**
  * The first place a team reaches: the zone of the first step, in the
@@ -204,17 +203,13 @@ export const exportURL = (slug: string) => adv(slug) + "/export";
 
 /** internal/admin/portability.go: ImportAdventure. 409 when the slug is taken; ?slug= renames. */
 export function importAdventure(file: File, slug?: string) {
-  const form = new FormData();
-  form.append("file", file);
-  return request<{ slug: string; title?: string }>("/api/admin/adventures/import" + (slug ? `?slug=${encodeURIComponent(slug)}` : ""), { method: "POST", form });
+  return upload<{ slug: string; title?: string }>("/api/admin/adventures/import" + (slug ? `?slug=${encodeURIComponent(slug)}` : ""), file);
 }
 
 /** internal/admin/avatars.go */
 export function uploadCover(slug: string, file: Blob) {
-  const form = new FormData();
-  form.append("file", file);
   // proposed: held back for review (the adventure is for sale).
-  return request<{ url?: string; proposed?: boolean }>(adv(slug) + "/avatar", { method: "POST", form });
+  return upload<{ url?: string; proposed?: boolean }>(adv(slug) + "/avatar", file);
 }
 
 export const removeCover = (slug: string) => request<void>(adv(slug) + "/avatar", { method: "DELETE" });

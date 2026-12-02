@@ -41,7 +41,7 @@ export const previewDraft = (
   draft: { subject: string; body: string; theme?: Theme; event_id?: number; kind?: "team_message" | "game_email"; step?: string; lang?: string },
   signal?: AbortSignal,
 ) =>
-  post<Preview>("/api/admin/email-preview", draft, signal ? { signal } : {});
+  post<Preview>("/api/admin/email-preview", draft, { signal });
 
 /** The organisation's theme, and the language of what it sends outside any event. */
 export const orgTheme = () => get<{ theme: Theme; language: string; languages: string[] }>("/api/admin/orgs/me/email-theme");
@@ -75,7 +75,7 @@ export interface EventEmails {
   teams_total: number;
 }
 
-export const eventEmails = (eventId: number, signal?: AbortSignal) => get<EventEmails>(`/api/admin/events/${eventId}/emails`, signal ? { signal } : {});
+export const eventEmails = (eventId: number, signal?: AbortSignal) => get<EventEmails>(`/api/admin/events/${eventId}/emails`, { signal });
 
 /** Write to an event's teams — all, or those chosen. {{team}} and {{event}} are filled in. */
 export const emailTeams = (eventId: number, msg: { subject: string; body: string; team_ids?: number[]; translations?: Record<string, { subject: string; body: string }> }) =>

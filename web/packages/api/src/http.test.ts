@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, NetworkError, csrfToken } from "./http.ts";
+import { ApiError, NetworkError, confirmPassword, csrfToken, upload } from "./http.ts";
 
 /** Minimal document stub — csrfToken only reads document.cookie. */
 function withCookie<T>(cookie: string, fn: () => T): T {
@@ -89,5 +89,51 @@ describe("NetworkError", () => {
     assert.equal(e.name, "NetworkError");
     assert.equal(e.cause, cause);
     assert.ok(e instanceof Error);
+  });
+});
+
+describe("upload", () => {
+  async function capture(run: () => Promise<unknown>): Promise<RequestInit> {
+    const fetchOrig = globalThis.fetch;
+    const docOrig = Object.getOwnPropertyDescriptor(globalThis, "document");
+    let seen: RequestInit | undefined;
+    Object.defineProperty(globalThis, "document", { value: { cookie: "zv_csrf=tok" }, configurable: true });
+    globalThis.fetch = (async (_path: string, init: RequestInit) => {
+      seen = init;
+      return new Response('{"ok":true}', { status: 200 });
+    }) as typeof fetch;
+    try {
+      await run();
+    } finally {
+      globalThis.fetch = fetchOrig;
+      if (docOrig) Object.defineProperty(globalThis, "document", docOrig);
+      else delete (globalThis as { document?: unknown }).document;
+    }
+    assert.ok(seen);
+    return seen;
+  }
+
+  test("POSTs the file as multipart with CSRF and no JSON content type", async () => {
+    const init = await capture(() => upload("/x", new Blob(["hi"])));
+    assert.equal(init.method, "POST");
+    const headers = init.headers as Record<string, string>;
+    assert.equal(headers["X-CSRF-Token"], "tok");
+    assert.equal(headers["Content-Type"], undefined);
+    const form = init.body as FormData;
+    assert.ok(form.get("file") instanceof Blob);
+  });
+
+  test("adds fields and a filename", async () => {
+    const init = await capture(() => upload("/x", new Blob(["hi"]), { name: "a.png", fields: { node: "n1", block: "b2" } }));
+    const form = init.body as FormData;
+    assert.deepEqual([...form.keys()], ["node", "block", "file"]);
+    assert.equal(form.get("node"), "n1");
+    assert.equal((form.get("file") as File).name, "a.png");
+  });
+});
+
+describe("confirmPassword", () => {
+  test("builds the X-Confirm-Password header", () => {
+    assert.deepEqual(confirmPassword("pw"), { headers: { "X-Confirm-Password": "pw" } });
   });
 });

@@ -29,7 +29,7 @@ export interface OrgDetail {
   require_totp: boolean;
 }
 
-export const getOrg = (id: number, signal?: AbortSignal) => get<OrgDetail>(`/api/admin/organizations/${id}`, signal ? { signal } : {});
+export const getOrg = (id: number, signal?: AbortSignal) => get<OrgDetail>(`/api/admin/organizations/${id}`, { signal });
 
 /** Answers alike whether the email had an account or not: either way it gets an invitation. */
 export const addMember = (orgID: number, body: { username: string; role: string; email: string }) =>

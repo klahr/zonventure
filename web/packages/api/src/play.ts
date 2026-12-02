@@ -6,7 +6,7 @@
 // Routes: internal/server/routes_player.go (/api/player/play) and
 // internal/server/routes_admin.go (/simulate).
 
-import { get, post, request, type RequestOptions } from "./http.ts";
+import { get, post, request, type RequestOptions, upload } from "./http.ts";
 
 export type NodeType = "start" | "puzzle" | "story" | "hub" | "gate" | "effect" | "split" | "join" | "end";
 
@@ -710,18 +710,12 @@ export const getFinal = () => get<PlayState>("/api/player/final");
 
 /** Send the team's picture for a photo block. It waits for the organisers' review. */
 export function uploadPhoto(node: string, block: string, file: Blob) {
-  const form = new FormData();
-  form.append("node", node);
-  form.append("block", block);
-  form.append("file", file);
-  return request<{ photo: PhotoView }>("/api/player/play/photo", { method: "POST", form });
+  return upload<{ photo: PhotoView }>("/api/player/play/photo", file, { fields: { node, block } });
 }
 
 /** Set the team's picture; any member may, until the team begins (409 "team_started" after). */
 export function setTeamAvatar(file: Blob) {
-  const form = new FormData();
-  form.append("file", file);
-  return request<{ url: string }>("/api/player/team/avatar", { method: "POST", form });
+  return upload<{ url: string }>("/api/player/team/avatar", file);
 }
 
 /** Remove the team's picture, on the same terms. */
@@ -794,7 +788,7 @@ export const simulate = <Env>(slug: string, envelope: Env, team: SimTeam | null,
   post<SimResponse>(
     `/api/admin/adventures/${encodeURIComponent(slug)}/simulate`,
     { envelope, ...(team ? { team } : {}), ...(crew ? { crew } : {}), action },
-    signal ? { signal } : {},
+    { signal },
   );
 
 /** internal/sim: Config */
@@ -872,7 +866,7 @@ export interface EventSimResult {
 }
 
 export const simulateEvent = <Env>(slug: string, envelope: Env, config: EventSimConfig, signal?: AbortSignal) =>
-  post<EventSimResult>(`/api/admin/adventures/${encodeURIComponent(slug)}/simulate-event`, { envelope, config }, signal ? { signal } : {});
+  post<EventSimResult>(`/api/admin/adventures/${encodeURIComponent(slug)}/simulate-event`, { envelope, config }, { signal });
 
 // --- location ----------------------------------------------------------------
 

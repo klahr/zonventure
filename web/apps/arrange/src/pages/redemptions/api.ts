@@ -127,14 +127,13 @@ export interface ProductInput {
   team_size: number;
 }
 
-const opt = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 export const listRedemptions = (state: string, signal?: AbortSignal) =>
-  get<{ redemptions: Redemption[] | null; counts: Partial<Record<RedemptionState | "to_post", number>> }>(`/api/admin/redemptions?state=${encodeURIComponent(state)}`, opt(signal));
+  get<{ redemptions: Redemption[] | null; counts: Partial<Record<RedemptionState | "to_post", number>> }>(`/api/admin/redemptions?state=${encodeURIComponent(state)}`, { signal });
 export const listPartners = (signal?: AbortSignal) =>
-  get<{ partners: Partner[] | null }>("/api/admin/partners", opt(signal)).then((r) => r.partners ?? []);
+  get<{ partners: Partner[] | null }>("/api/admin/partners", { signal }).then((r) => r.partners ?? []);
 /** internal/admin/org_profile.go: only the slug, for the redeem page link. */
-export const orgSlug = (signal?: AbortSignal) => get<{ slug: string }>("/api/admin/orgs/me/profile", opt(signal)).then((r) => r.slug || "");
+export const orgSlug = (signal?: AbortSignal) => get<{ slug: string }>("/api/admin/orgs/me/profile", { signal }).then((r) => r.slug || "");
 export const listSelfGuided = () =>
   get<{ events: SelfGuidedEvent[] | null }>("/api/admin/events?public_for_sale=true").then((r) => r.events ?? []);
 

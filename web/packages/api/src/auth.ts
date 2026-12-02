@@ -41,7 +41,7 @@ export const logout = () => post<void>("/api/auth/logout");
  * not a failure.
  */
 export const whoami = (signal?: AbortSignal) =>
-  get<Whoami>("/api/auth/whoami", signal ? { signal } : {});
+  get<Whoami>("/api/auth/whoami", { signal });
 
 export const forgotPassword = (email: string) =>
   post<void>("/api/auth/forgot", { email });

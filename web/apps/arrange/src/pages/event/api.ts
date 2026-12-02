@@ -1,4 +1,4 @@
-import { get, patch, post, put, request } from "@zonventure/api";
+import { get, patch, post, put, request, upload, confirmPassword } from "@zonventure/api";
 import type { Delivery } from "@zonventure/graph";
 
 /** internal/admin/handlers.go: eventDTO (detail payload). */
@@ -256,18 +256,17 @@ export interface PuzzleStats {
 }
 
 const E = (id: number) => `/api/admin/events/${id}`;
-const pw = (password: string) => ({ headers: { "X-Confirm-Password": password } });
 
-export const getDetail = (id: number, signal?: AbortSignal) => get<EventDetail>(E(id), signal ? { signal } : {});
+export const getDetail = (id: number, signal?: AbortSignal) => get<EventDetail>(E(id), { signal });
 export const getActivity = (id: number, teamId?: number, signal?: AbortSignal) =>
-  get<{ events: Activity[] | null }>(E(id) + "/activity" + (teamId ? `?team_id=${teamId}` : ""), signal ? { signal } : {}).then((r) => r.events ?? []);
-export const getAdventure = (slug: string, signal?: AbortSignal) => get<Adventure>(`/api/admin/adventures/${encodeURIComponent(slug)}`, signal ? { signal } : {});
+  get<{ events: Activity[] | null }>(E(id) + "/activity" + (teamId ? `?team_id=${teamId}` : ""), { signal }).then((r) => r.events ?? []);
+export const getAdventure = (slug: string, signal?: AbortSignal) => get<Adventure>(`/api/admin/adventures/${encodeURIComponent(slug)}`, { signal });
 export const getConnectStatus = (orgId: number, signal?: AbortSignal) =>
-  get<ConnectStatus>(`/api/admin/organizations/${orgId}/stripe-connect/status`, signal ? { signal } : {});
+  get<ConnectStatus>(`/api/admin/organizations/${orgId}/stripe-connect/status`, { signal });
 export const getMessages = (id: number, signal?: AbortSignal) =>
-  get<{ messages: Message[] | null }>(E(id) + "/messages", signal ? { signal } : {});
+  get<{ messages: Message[] | null }>(E(id) + "/messages", { signal });
 export const getPhotos = (id: number, signal?: AbortSignal) =>
-  get<{ photos: Photo[] | null; challenges?: number }>(E(id) + "/photos", signal ? { signal } : {});
+  get<{ photos: Photo[] | null; challenges?: number }>(E(id) + "/photos", { signal });
 /** internal/results Report: the event's results record, recomputed. */
 export interface ResultsReport {
   ok: boolean;
@@ -280,22 +279,18 @@ export interface ResultsReport {
   teams: { team_id: number; name: string; receipt?: string; matches: boolean }[];
 }
 export const verifyResults = (id: number) => get<ResultsReport>(E(id) + "/results/verify");
-export const getStatistics = (id: number, signal?: AbortSignal) => get<EventStats>(E(id) + "/statistics", signal ? { signal } : {});
+export const getStatistics = (id: number, signal?: AbortSignal) => get<EventStats>(E(id) + "/statistics", { signal });
 
 export const transition = (id: number, action: "start" | "pause" | "resume") => post<void>(`${E(id)}/${action}`);
 export const cancelEvent = (id: number, password: string, emailTeams = false) =>
-  post<void>(E(id) + "/cancel", emailTeams ? { email_teams: true } : undefined, pw(password));
-export const endEvent = (id: number, password: string) => post<void>(E(id) + "/end", undefined, pw(password));
+  post<void>(E(id) + "/cancel", emailTeams ? { email_teams: true } : undefined, confirmPassword(password));
+export const endEvent = (id: number, password: string) => post<void>(E(id) + "/end", undefined, confirmPassword(password));
 /** A hosted event's host link, mailed to its buyer again (never shown here). */
 export const resendHostLink = (id: number) => post<void>(E(id) + "/hosted/resend-host-link");
 export const patchEvent = (id: number, body: Record<string, unknown>) => patch<void>(E(id), body);
 export const sendInvitations = (id: number) =>
   post<{ sent?: number; skipped_no_email?: number; failed?: number }>(E(id) + "/invitations/send", {});
-export const uploadCover = (id: number, file: File) => {
-  const form = new FormData();
-  form.append("file", file);
-  return request<void>(E(id) + "/cover", { method: "POST", form });
-};
+export const uploadCover = (id: number, file: File) => upload<void>(E(id) + "/cover", file);
 export const deleteCover = (id: number) => request<void>(E(id) + "/cover", { method: "DELETE" });
 /** Where a self-guided event's store listing is submitted for review (SubmitListingDialog). */
 export const submitListingURL = (id: number) => E(id) + "/listing/submit";
@@ -303,13 +298,9 @@ export const submitListingURL = (id: number) => E(id) + "/listing/submit";
 export const sendMessage = (id: number, text: string, teamIds?: number[], translations?: Record<string, string>) =>
   post<void>(E(id) + "/messages", { text, ...(teamIds ? { team_ids: teamIds } : {}), ...(translations ? { translations } : {}) });
 export const getFiles = (id: number, signal?: AbortSignal) =>
-  get<{ files: EventFile[] | null; max_files: number; max_size: number }>(E(id) + "/files", signal ? { signal } : {});
+  get<{ files: EventFile[] | null; max_files: number; max_size: number }>(E(id) + "/files", { signal });
 /** Unannounced: announceFiles then tells the teams about a whole batch in one message. */
-export const uploadFile = (id: number, file: File) => {
-  const form = new FormData();
-  form.append("file", file);
-  return request<EventFile>(E(id) + "/files?announce=0", { method: "POST", form });
-};
+export const uploadFile = (id: number, file: File) => upload<EventFile>(E(id) + "/files?announce=0", file);
 export const announceFiles = (id: number, fileIds: number[]) => post<void>(E(id) + "/files/announce", { file_ids: fileIds });
 export const fileURL = (id: number, fileId: number) => `${E(id)}/files/${fileId}`;
 export const deleteFile = (id: number, fileId: number) => request<void>(`${E(id)}/files/${fileId}`, { method: "DELETE" });
@@ -323,7 +314,7 @@ export interface EventPrintMaterial {
   delivery: Delivery;
 }
 export const getPrintDelivery = (id: number, signal?: AbortSignal) =>
-  get<{ materials: EventPrintMaterial[] | null }>(E(id) + "/print-delivery", signal ? { signal } : {}).then((r) => r.materials ?? []);
+  get<{ materials: EventPrintMaterial[] | null }>(E(id) + "/print-delivery", { signal }).then((r) => r.materials ?? []);
 /** "" goes back to the adventure's delivery. */
 export const setPrintDelivery = (id: number, deliveries: Record<string, Delivery | "">) =>
   put<{ materials: EventPrintMaterial[] | null }>(E(id) + "/print-delivery", { deliveries });
@@ -336,7 +327,7 @@ export interface EventVersion {
   reviewed: boolean;
   listing_review: string;
 }
-export const getEventVersion = (id: number, signal?: AbortSignal) => get<EventVersion>(E(id) + "/version", signal ? { signal } : {});
+export const getEventVersion = (id: number, signal?: AbortSignal) => get<EventVersion>(E(id) + "/version", { signal });
 export const updateEventVersion = (id: number) => post<EventVersion>(E(id) + "/version/update");
 export const deleteMessage = (id: number, messageId: number) => request<void>(`${E(id)}/messages/${messageId}`, { method: "DELETE" });
 export const photoSrc = (id: number, photoId: number) => `${E(id)}/photos/${photoId}/image`;
@@ -345,16 +336,13 @@ export const reviewPhoto = (id: number, photoId: number, status: string) => post
 const T = (id: number) => `/api/admin/teams/${id}`;
 /** A team's players, while it is split up its groups as the organisers' rescue finds them (null where they could not be read), and whether its time limit is due to run out. */
 export const getTeamRoster = (id: number, signal?: AbortSignal) =>
-  get<{ players: TeamPlayer[]; groups: TeamGroup[] | null; time_up?: boolean }>(T(id) + "/players", signal ? { signal } : {});
+  get<{ players: TeamPlayer[]; groups: TeamGroup[] | null; time_up?: boolean }>(T(id) + "/players", { signal });
 export const createTeam = (eventId: number, body: RosterTeam) => post<unknown>(E(eventId) + "/teams", body);
 export const bulkTeams = (eventId: number, teams: RosterTeam[]) => post<BulkResult>(E(eventId) + "/teams/bulk", { teams });
-export const importTeams = (eventId: number, file: File) => {
-  const form = new FormData();
-  form.append("file", file);
-  return request<{ format: string; teams: RosterTeam[] | null; skipped_rows?: number[]; columns?: ImportColumn[] }>(E(eventId) + "/teams/import", { method: "POST", form });
-};
+export const importTeams = (eventId: number, file: File) =>
+  upload<{ format: string; teams: RosterTeam[] | null; skipped_rows?: number[]; columns?: ImportColumn[] }>(E(eventId) + "/teams/import", file);
 export const patchTeam = (id: number, body: { name?: string; email?: string; lang?: string }) => patch<void>(T(id), body);
-export const deleteTeam = (id: number, password: string) => request<void>(T(id), { method: "DELETE", ...pw(password) });
+export const deleteTeam = (id: number, password: string) => request<void>(T(id), { method: "DELETE", ...confirmPassword(password) });
 /** Let a team begin away from the adventure's required starting point. */
 export const letTeamStartAnywhere = (id: number) => post<{ start_anywhere: boolean }>(T(id) + "/start-anywhere");
 export const unlockTeam = (id: number, node?: string, group?: string) =>
@@ -377,9 +365,5 @@ export const giveFreeTicket = (eventId: number, email: string) => post<FreeTicke
 export const addSlot = (teamId: number, name: string) => post<{ name: string }>(T(teamId) + "/slots", { name });
 export const rotateSlot = (teamId: number, slotId: number) => post<unknown>(`${T(teamId)}/slots/${slotId}/rotate`);
 export const removeSlot = (teamId: number, slotId: number) => request<void>(`${T(teamId)}/slots/${slotId}`, { method: "DELETE" });
-export const uploadTeamAvatar = (teamId: number, file: Blob, name: string) => {
-  const form = new FormData();
-  form.append("file", file, name);
-  return request<{ url?: string }>(T(teamId) + "/avatar", { method: "POST", form });
-};
+export const uploadTeamAvatar = (teamId: number, file: Blob, name: string) => upload<{ url?: string }>(T(teamId) + "/avatar", file, { name });
 export const deleteTeamAvatar = (teamId: number) => request<void>(T(teamId) + "/avatar", { method: "DELETE" });

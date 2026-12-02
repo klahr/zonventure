@@ -1,4 +1,4 @@
-import { get, post, put, patch, request } from "@zonventure/api";
+import { get, post, put, patch, request, upload, confirmPassword } from "@zonventure/api";
 
 /** internal/admin/organizations.go orgMemberDTO */
 /**
@@ -116,22 +116,21 @@ export interface ConnectStatus {
   platform_fee_enabled: boolean;
 }
 
-const pw = (password: string) => ({ headers: { "X-Confirm-Password": password } });
 const org = (id: number) => `/api/admin/organizations/${id}`;
 const slug = (s: string) => encodeURIComponent(s);
 
 export const listOrganizations = (signal?: AbortSignal) =>
-  get<{ organizations: Organization[] }>("/api/admin/organizations", signal ? { signal } : {}).then((r) => r.organizations ?? []);
-export const getOrganization = (id: number, signal?: AbortSignal) => get<Organization>(org(id), signal ? { signal } : {});
+  get<{ organizations: Organization[] }>("/api/admin/organizations", { signal }).then((r) => r.organizations ?? []);
+export const getOrganization = (id: number, signal?: AbortSignal) => get<Organization>(org(id), { signal });
 export const listOrgEvents = (id: number, signal?: AbortSignal) =>
-  get<{ events: OrgEvent[] }>(`${org(id)}/events`, signal ? { signal } : {}).then((r) => r.events ?? []);
+  get<{ events: OrgEvent[] }>(`${org(id)}/events`, { signal }).then((r) => r.events ?? []);
 export const listCatalog = (signal?: AbortSignal) =>
-  get<{ adventures: CatalogAdventure[] }>("/api/admin/catalog", signal ? { signal } : {}).then((r) => r.adventures ?? []);
+  get<{ adventures: CatalogAdventure[] }>("/api/admin/catalog", { signal }).then((r) => r.adventures ?? []);
 export const listPurchases = (signal?: AbortSignal) =>
-  get<{ purchases: Purchase[] }>("/api/admin/purchases", signal ? { signal } : {}).then((r) => r.purchases ?? []);
+  get<{ purchases: Purchase[] }>("/api/admin/purchases", { signal }).then((r) => r.purchases ?? []);
 export const getPurchase = (id: number) => get<Purchase>(`/api/admin/purchases/${id}`);
 export const connectStatus = (id: number, signal?: AbortSignal) =>
-  get<ConnectStatus>(`${org(id)}/stripe-connect/status`, signal ? { signal } : {});
+  get<ConnectStatus>(`${org(id)}/stripe-connect/status`, { signal });
 export const refreshConnect = (id: number) => post<ConnectStatus>(`${org(id)}/stripe-connect/refresh`);
 /** Forgets the org's Stripe account; the next connect creates a new one. */
 export const disconnectConnect = (id: number) => post<ConnectStatus>(`${org(id)}/stripe-connect/disconnect`);
@@ -143,20 +142,16 @@ export const setPartyAdventures = (id: number, enabled: boolean) => post<unknown
 /** `approved` counts the waiting listings that turning it on approved. */
 export const setVerifiedCreator = (id: number, verified: boolean) => post<{ verified_creator: boolean; approved: number }>(`${org(id)}/verified-creator`, { verified });
 export const setPublisher = (id: number, isPublisher: boolean, password?: string) =>
-  put<void>(`${org(id)}/publisher`, { is_publisher: isPublisher }, password ? pw(password) : {});
+  put<void>(`${org(id)}/publisher`, { is_publisher: isPublisher }, password ? confirmPassword(password) : {});
 /** Turning it off needs the password; turning it on doesn't. */
 export const setRequireTotp = (id: number, enabled: boolean, password?: string) =>
-  put<unknown>(`${org(id)}/require-totp`, { enabled }, password ? pw(password) : {});
+  put<unknown>(`${org(id)}/require-totp`, { enabled }, password ? confirmPassword(password) : {});
 /** Whether the server has ZV_TOTP_KEY, so 2FA can be required (settingsResponse). */
 export const totpAvailable = (signal?: AbortSignal) =>
-  get<{ totp_available: boolean }>("/api/admin/settings", signal ? { signal } : {}).then((r) => r.totp_available);
-export const deleteOrganization =(id: number, password: string) => request<void>(org(id), { method: "DELETE", ...pw(password) });
+  get<{ totp_available: boolean }>("/api/admin/settings", { signal }).then((r) => r.totp_available);
+export const deleteOrganization =(id: number, password: string) => request<void>(org(id), { method: "DELETE", ...confirmPassword(password) });
 
-export function uploadLogo(id: number, file: File) {
-  const form = new FormData();
-  form.append("file", file);
-  return request<unknown>(`${org(id)}/logo`, { method: "POST", form });
-}
+export const uploadLogo = (id: number, file: File) => upload<unknown>(`${org(id)}/logo`, file);
 export const deleteLogo = (id: number) => request<void>(`${org(id)}/logo`, { method: "DELETE" });
 
 export const searchUsers = (q: string, orgId: number) =>
@@ -164,7 +159,7 @@ export const searchUsers = (q: string, orgId: number) =>
 export const addMember = (id: number, body: { username: string; role: string; password?: string; email?: string }) =>
   post<{ status?: string } | undefined>(`${org(id)}/members`, body);
 export const removeMember = (id: number, userId: number, password: string) =>
-  request<void>(`${org(id)}/members/${userId}`, { method: "DELETE", ...pw(password) });
+  request<void>(`${org(id)}/members/${userId}`, { method: "DELETE", ...confirmPassword(password) });
 /** internal/admin/party.go adminPartyDTO. */
 export interface HostParty {
   id: number;
@@ -179,7 +174,7 @@ export const partiesByHost = (email: string) =>
 export const resendHostLink = (eventId: number, email: string) => post<void>(`/api/admin/parties/${eventId}/resend-host-link`, { email });
 export const verifyEmail = (userId: number) => post<void>(`/api/admin/users/${userId}/verify-email`);
 export const setUserPassword = (userId: number, password: string) => post<void>(`/api/admin/users/${userId}/password`, { password });
-export const resetUserTOTP = (userId: number, password: string) => post<void>(`/api/admin/users/${userId}/totp/disable`, undefined, pw(password));
+export const resetUserTOTP = (userId: number, password: string) => post<void>(`/api/admin/users/${userId}/totp/disable`, undefined, confirmPassword(password));
 
 export const createAssignment = (id: number, adventureSlug: string, maxPlayers: number) =>
   post<Assignment>(`${org(id)}/assignments`, { adventure_slug: adventureSlug, max_players: maxPlayers });
@@ -189,7 +184,7 @@ export const deleteAssignment = (id: number, assignmentId: number) =>
   request<void>(`${org(id)}/assignments/${assignmentId}`, { method: "DELETE" });
 
 export const cancelOrgEvent = (id: number, eventId: number, password: string) =>
-  post<void>(`${org(id)}/events/${eventId}/cancel`, undefined, pw(password));
+  post<void>(`${org(id)}/events/${eventId}/cancel`, undefined, confirmPassword(password));
 
 /** internal/admin/operator_teams.go operatorTeamDTO */
 export interface OrgTeam {
@@ -199,7 +194,7 @@ export interface OrgTeam {
   players: number;
 }
 export const listOrgEventTeams = (id: number, eventId: number, signal?: AbortSignal) =>
-  get<{ teams: OrgTeam[] | null }>(`${org(id)}/events/${eventId}/teams`, signal ? { signal } : {}).then((r) => r.teams ?? []);
+  get<{ teams: OrgTeam[] | null }>(`${org(id)}/events/${eventId}/teams`, { signal }).then((r) => r.teams ?? []);
 /** Mails the team its links again (the invitation email), to its contact email. */
 export const resendTeamLinks = (id: number, teamId: number) => post<unknown>(`${org(id)}/teams/${teamId}/invitations/send`, {});
 
@@ -210,7 +205,7 @@ export const revokeShare = (s: string, orgId: number) => request<void>(`/api/adm
 export const setBilled = (purchaseId: number, billed: boolean, invoiceNumber = "") => post<unknown>(`/api/admin/purchases/${purchaseId}/billed`, { billed, invoice_number: invoiceNumber });
 export const voidPurchase = (purchaseId: number) => post<unknown>(`/api/admin/purchases/${purchaseId}/void`);
 export const unvoidPurchase = (purchaseId: number) => post<unknown>(`/api/admin/purchases/${purchaseId}/unvoid`);
-export const refundPurchase = (purchaseId: number, password: string) => post<unknown>(`/api/admin/purchases/${purchaseId}/refund`, undefined, pw(password));
+export const refundPurchase = (purchaseId: number, password: string) => post<unknown>(`/api/admin/purchases/${purchaseId}/refund`, undefined, confirmPassword(password));
 
 /** internal/logx/logx.go Entry.MarshalJSON */
 export interface LogEntry {
@@ -222,7 +217,7 @@ export interface LogEntry {
 }
 
 export const listLogs = (signal?: AbortSignal, since = 0) =>
-  get<{ level: string; entries: LogEntry[] | null }>(since > 0 ? `/api/admin/logs?since=${since}` : "/api/admin/logs", signal ? { signal } : {});
+  get<{ level: string; entries: LogEntry[] | null }>(since > 0 ? `/api/admin/logs?since=${since}` : "/api/admin/logs", { signal });
 export const setLogLevel = (level: string) => put<{ level: string }>("/api/admin/logs/level", { level });
 
 /** internal/admin/listing_review.go listingFieldsDTO: what a listing shows the public. */
@@ -381,9 +376,9 @@ export type ListingRef = Pick<ListingReview, "kind" | "id" | "revision">;
 
 const review = (r: Pick<ListingReview, "kind" | "id">) => `/api/admin/listing-reviews/${r.kind}/${r.id}`;
 export const listListingReviews = (signal?: AbortSignal) =>
-  get<{ reviews: ListingReview[] | null }>("/api/admin/listing-reviews", signal ? { signal } : {}).then((r) => r.reviews ?? []);
+  get<{ reviews: ListingReview[] | null }>("/api/admin/listing-reviews", { signal }).then((r) => r.reviews ?? []);
 export const getListingReview = (kind: ListingKind, id: number, signal?: AbortSignal) =>
-  get<ReviewContent>(review({ kind, id }), signal ? { signal } : {});
+  get<ReviewContent>(review({ kind, id }), { signal });
 /** A decision's passkey signature, as approve and reject take it. */
 export interface DecisionSignature {
   session_id: string;
@@ -416,7 +411,7 @@ export interface OrgPageChange {
   changed_by?: string;
 }
 export const listOrgPageChanges = (signal?: AbortSignal) =>
-  get<{ changes: OrgPageChange[] | null }>("/api/admin/org-page-changes", signal ? { signal } : {}).then((r) => r.changes ?? []);
+  get<{ changes: OrgPageChange[] | null }>("/api/admin/org-page-changes", { signal }).then((r) => r.changes ?? []);
 export const approveOrgPageChange = (id: number) => post<unknown>(`/api/admin/org-page-changes/${id}/approve`, {});
 export const rollBackOrgPageChange = (id: number, reason: string) => post<unknown>(`/api/admin/org-page-changes/${id}/roll-back`, { reason });
 
@@ -428,15 +423,15 @@ export interface ReviewerPasskey {
   last_used_at?: string;
 }
 export const listReviewerPasskeys = (signal?: AbortSignal) =>
-  get<{ passkeys: ReviewerPasskey[] | null }>("/api/admin/me/reviewer-passkeys", signal ? { signal } : {}).then((r) => r.passkeys ?? []);
+  get<{ passkeys: ReviewerPasskey[] | null }>("/api/admin/me/reviewer-passkeys", { signal }).then((r) => r.passkeys ?? []);
 export const beginReviewerPasskey = () => post<PasskeyCeremony>("/api/admin/me/reviewer-passkeys/begin", {});
 export const finishReviewerPasskey = (session_id: string, name: string, credential: Record<string, unknown>) =>
   post<{ id: number; name: string }>("/api/admin/me/reviewer-passkeys/finish", { session_id, name, credential });
 export const revokeReviewerPasskey = (id: number) => request<void>(`/api/admin/me/reviewer-passkeys/${id}`, { method: "DELETE" });
 export const listListingLog = (via: string, signal?: AbortSignal) =>
-  get<{ log: ListingLogEntry[] | null }>("/api/admin/listing-reviews/log" + (via ? `?via=${encodeURIComponent(via)}` : ""), signal ? { signal } : {}).then((r) => r.log ?? []);
+  get<{ log: ListingLogEntry[] | null }>("/api/admin/listing-reviews/log" + (via ? `?via=${encodeURIComponent(via)}` : ""), { signal }).then((r) => r.log ?? []);
 export const verifyListingLog = () => get<ChainReport>("/api/admin/listing-reviews/log/verify");
 export const listListingReviewers = (signal?: AbortSignal) =>
-  get<{ reviewers: ListingReviewer[] | null }>("/api/admin/listing-reviewers", signal ? { signal } : {}).then((r) => r.reviewers ?? []);
+  get<{ reviewers: ListingReviewer[] | null }>("/api/admin/listing-reviewers", { signal }).then((r) => r.reviewers ?? []);
 export const setListingReviewer = (username: string, reviewer: boolean) =>
   post<unknown>("/api/admin/listing-reviewers", { username, reviewer });

@@ -1,7 +1,7 @@
 // Adventure and graph endpoints. Routes: internal/server/routes_admin.go;
 // handlers: internal/admin/handlers.go (list) and internal/admin/graph.go.
 
-import { ApiError, get, patch, post, put, request } from "./http.ts";
+import { ApiError, get, patch, post, put, request, upload } from "./http.ts";
 import type { Backdrop, Brand, LookStyle } from "./play.ts";
 
 /** internal/admin/handlers.go: adventureDTO */
@@ -21,7 +21,7 @@ export interface AdventureSummary {
 }
 
 export const listAdventures = (signal?: AbortSignal) =>
-  get<{ adventures: AdventureSummary[] }>("/api/admin/adventures", signal ? { signal } : {});
+  get<{ adventures: AdventureSummary[] }>("/api/admin/adventures", { signal });
 
 /**
  * The graph payloads, left generic so this package does not depend on
@@ -53,7 +53,7 @@ const base = (slug: string) => `${adventure(slug)}/graph`;
 /** The latest saved graph, or null when the adventure has none yet. */
 export async function getGraph<Env, Rep>(slug: string, signal?: AbortSignal) {
   try {
-    return await get<GraphPayload<Env, Rep>>(base(slug), signal ? { signal } : {});
+    return await get<GraphPayload<Env, Rep>>(base(slug), { signal });
   } catch (e) {
     // "No graph yet" is a normal state for an adventure still on lanes,
     // not a failure: the designer offers to convert or start empty.
@@ -85,7 +85,7 @@ export const publishGraph = <Env, Rep>(slug: string, label: string) =>
   post<GraphPayload<Env, Rep>>(base(slug) + "/publish", label ? { label } : undefined);
 
 export const listVersions = (slug: string, signal?: AbortSignal) =>
-  get<{ versions: GraphVersion[] }>(base(slug) + "/versions", signal ? { signal } : {});
+  get<{ versions: GraphVersion[] }>(base(slug) + "/versions", { signal });
 
 export const getVersion = <Env, Rep>(slug: string, version: number) =>
   get<GraphPayload<Env, Rep>>(`${base(slug)}/versions/${version}`);
@@ -98,7 +98,7 @@ export const labelVersion = (slug: string, version: number, label: string) =>
   patch<void>(`${base(slug)}/versions/${version}`, { label });
 
 export const validateGraph = <Env, Rep>(slug: string, envelope: Env, signal?: AbortSignal) =>
-  post<GraphPayload<Env, Rep>>(base(slug) + "/validate", envelope, signal ? { signal } : {});
+  post<GraphPayload<Env, Rep>>(base(slug) + "/validate", envelope, { signal });
 
 /**
  * The report carried by a refused save (422 graph_invalid), so the
@@ -144,7 +144,7 @@ interface AdventureEdit {
  * not make a new version, and applies to events already running.
  */
 export async function getLook(slug: string, signal?: AbortSignal): Promise<Look> {
-  const a = await get<AdventureEdit>(`${adventure(slug)}/edit`, signal ? { signal } : {});
+  const a = await get<AdventureEdit>(`${adventure(slug)}/edit`, { signal });
   const b: Brand = {};
   if (a.accent_color) b.accent = a.accent_color;
   if (a.accent_secondary_color) b.accent_secondary = a.accent_secondary_color;
@@ -220,9 +220,7 @@ export interface MediaUpload {
  * are resized by the server; the same file twice returns the same id.
  */
 export function uploadMedia(slug: string, file: File) {
-  const form = new FormData();
-  form.append("file", file);
-  return request<MediaUpload>(`${adventure(slug)}/media`, { method: "POST", form });
+  return upload<MediaUpload>(`${adventure(slug)}/media`, file);
 }
 
 // --- working together (internal/admin/collab.go) ---------------------------
@@ -290,7 +288,7 @@ export interface Collab {
   reactions: Reaction[];
 }
 
-export const getCollab = (slug: string, signal?: AbortSignal) => get<Collab>(`${adventure(slug)}/collab`, signal ? { signal } : {});
+export const getCollab = (slug: string, signal?: AbortSignal) => get<Collab>(`${adventure(slug)}/collab`, { signal });
 
 export const startThread = (slug: string, node: string, body: string, blockId = "") =>
   post<{ thread_id: number; comment_id: number }>(`${adventure(slug)}/threads`, { node, block_id: blockId, body });
@@ -324,7 +322,7 @@ export const setStepStatus = (slug: string, node: string, change: { status?: Ste
 
 /** The draft as the caller last saw it; null before their first visit. */
 export const getSeen = <G>(slug: string, signal?: AbortSignal) =>
-  get<{ seen_at: string; graph: G } | undefined>(`${adventure(slug)}/seen`, signal ? { signal } : {}).then((r) => r ?? null);
+  get<{ seen_at: string; graph: G } | undefined>(`${adventure(slug)}/seen`, { signal }).then((r) => r ?? null);
 
 /** The caller has now seen the draft as it is stored. */
 export const markSeen = (slug: string, keepalive = false) => request<void>(`${adventure(slug)}/seen`, { method: "POST", keepalive });
@@ -361,7 +359,7 @@ export interface OrgTheme {
 
 /** The caller's organisation's themes, by name. */
 export const listOrgThemes = (signal?: AbortSignal) =>
-  get<{ themes: OrgTheme[] }>("/api/admin/org-themes", signal ? { signal } : {}).then((r) => r.themes);
+  get<{ themes: OrgTheme[] }>("/api/admin/org-themes", { signal }).then((r) => r.themes);
 
 /** Add a theme to the library; a picture backdrop and sounds are left out (`dropped_media`). */
 export const createOrgTheme = (name: string, look: Brand) =>

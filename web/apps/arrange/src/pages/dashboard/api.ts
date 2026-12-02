@@ -36,18 +36,17 @@ export interface PurchaseRow {
   voided_at?: string;
 }
 
-const opts = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 export const listOrganizations = (signal?: AbortSignal) =>
-  get<{ organizations: OrgRow[] }>("/api/admin/organizations", opts(signal)).then((r) => r.organizations ?? []);
+  get<{ organizations: OrgRow[] }>("/api/admin/organizations", { signal }).then((r) => r.organizations ?? []);
 
 /** Off-platform invoice purchases the platform admin has yet to bill, as Settings → Purchases' "To bill". */
 export const listToInvoice = (signal?: AbortSignal) =>
-  get<{ purchases: PurchaseRow[] | null }>("/api/admin/purchases", opts(signal)).then((r) =>
+  get<{ purchases: PurchaseRow[] | null }>("/api/admin/purchases", { signal }).then((r) =>
     (r.purchases ?? []).filter((p) => p.provider === "invoice" && p.state === "paid" && !p.billed_at && !p.voided_at),
   );
 
-export const getCatalog = (signal?: AbortSignal) => get<Catalog>("/api/admin/catalog", opts(signal));
+export const getCatalog = (signal?: AbortSignal) => get<Catalog>("/api/admin/catalog", { signal });
 
 /** The platform admin's: a new tenant. */
 export const createOrganization = (name: string) => post<{ id: number } | undefined>("/api/admin/organizations", { name });

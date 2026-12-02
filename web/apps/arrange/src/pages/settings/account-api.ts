@@ -1,4 +1,4 @@
-import { get, post, put, request, type RequestOptions } from "@zonventure/api";
+import { get, post, put, request, type RequestOptions, upload, confirmPassword } from "@zonventure/api";
 
 /** internal/admin/me.go: sessionDTO */
 export interface Session {
@@ -66,7 +66,6 @@ export interface EmailRevertStatus {
   pending_expires_at?: string;
 }
 
-const pw = (password: string) => ({ headers: { "X-Confirm-Password": password } });
 const del = <T>(path: string, opts?: RequestOptions) => request<T>(path, { ...opts, method: "DELETE" });
 
 export const account = {
@@ -83,8 +82,8 @@ export const account = {
   totp: (signal: AbortSignal) => get<TotpStatus>("/api/admin/me/totp", { signal }),
   totpSetup: () => post<TotpSetup>("/api/admin/me/totp/setup"),
   totpConfirm: (code: string) => post<{ recovery_codes: string[] | null }>("/api/admin/me/totp/confirm", { code }),
-  totpDisable: (password: string) => post<void>("/api/admin/me/totp/disable", undefined, pw(password)),
-  totpRegenerate: (password: string) => post<{ recovery_codes: string[] | null }>("/api/admin/me/totp/recovery-codes/regenerate", undefined, pw(password)),
+  totpDisable: (password: string) => post<void>("/api/admin/me/totp/disable", undefined, confirmPassword(password)),
+  totpRegenerate: (password: string) => post<{ recovery_codes: string[] | null }>("/api/admin/me/totp/recovery-codes/regenerate", undefined, confirmPassword(password)),
 
   changePassword: (current: string, next: string) => post<void>("/api/admin/me/password", { current, new: next }),
 
@@ -93,21 +92,17 @@ export const account = {
   welcomeSeen: () => post<void>("/api/admin/me/welcome-seen"),
   forgetWelcomeSeen: () => del<void>("/api/admin/me/welcome-seen"),
 
-  uploadAvatar: (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return request<{ avatar_url: string }>("/api/admin/me/avatar", { method: "POST", form });
-  },
+  uploadAvatar: (file: File) => upload<{ avatar_url: string }>("/api/admin/me/avatar", file),
   removeAvatar: () => del<void>("/api/admin/me/avatar"),
 
-  changeEmail: (newEmail: string, password: string) => post<unknown>("/api/admin/me/email", { new_email: newEmail }, pw(password)),
+  changeEmail: (newEmail: string, password: string) => post<unknown>("/api/admin/me/email", { new_email: newEmail }, confirmPassword(password)),
   emailRevertStatus: (signal: AbortSignal) => get<EmailRevertStatus>("/api/admin/me/email/revert-status", { signal }),
   revertEmail: () => post<{ email: string }>("/api/admin/me/email/revert"),
   cancelEmailChange: () => del<void>("/api/admin/me/email/pending"),
   resendVerification: () => post<unknown>("/api/auth/resend-verification"),
 
   /** 202 with the scheduled time; the server drops every session. */
-  scheduleDeletion: (password: string) => del<{ scheduled_deletion_at: string }>("/api/admin/me", pw(password)),
+  scheduleDeletion: (password: string) => del<{ scheduled_deletion_at: string }>("/api/admin/me", confirmPassword(password)),
   cancelDeletion: () => post<void>("/api/admin/me/cancel-deletion"),
 
   createOrg: (name: string) => post<unknown>("/api/admin/me/organizations", { name }),

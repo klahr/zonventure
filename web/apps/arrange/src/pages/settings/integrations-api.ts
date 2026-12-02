@@ -28,10 +28,9 @@ export interface WebhookDelivery {
   payload: string;
 }
 
-const opts = (signal?: AbortSignal) => (signal ? { signal } : {});
 
-export const listWebhooks = (signal?: AbortSignal) => get<{ endpoints: WebhookEndpoint[] | null }>("/api/admin/webhooks", opts(signal));
-export const listKinds = (signal?: AbortSignal) => get<{ event_kinds: string[] | null }>("/api/admin/webhook-event-kinds", opts(signal));
+export const listWebhooks = (signal?: AbortSignal) => get<{ endpoints: WebhookEndpoint[] | null }>("/api/admin/webhooks", { signal });
+export const listKinds = (signal?: AbortSignal) => get<{ event_kinds: string[] | null }>("/api/admin/webhook-event-kinds", { signal });
 export const createWebhook = (body: { name: string; url: string; event_kinds: string[] }) => post<{ secret?: string }>("/api/admin/webhooks", body);
 export const updateWebhook = (id: number, body: { name?: string; url?: string; event_kinds?: string[]; active?: boolean }) => patch<void>(`/api/admin/webhooks/${id}`, body);
 export const deleteWebhook = (id: number) => request<void>(`/api/admin/webhooks/${id}`, { method: "DELETE" });
@@ -42,5 +41,5 @@ export function listDeliveries(q: { endpoint: number; status: string; before: nu
   const p = new URLSearchParams({ limit: "50", endpoint_id: String(q.endpoint) });
   if (q.status) p.set("status", q.status);
   if (q.before) p.set("before", String(q.before));
-  return get<{ deliveries: WebhookDelivery[] | null; next_before?: number }>("/api/admin/webhooks/deliveries?" + p.toString(), opts(signal));
+  return get<{ deliveries: WebhookDelivery[] | null; next_before?: number }>("/api/admin/webhooks/deliveries?" + p.toString(), { signal });
 }

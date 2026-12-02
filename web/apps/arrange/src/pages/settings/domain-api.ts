@@ -39,7 +39,7 @@ export interface DomainInfo {
 
 const BASE = "/api/admin/orgs/me/domain";
 
-export const getDomain = (signal?: AbortSignal) => get<DomainInfo>(BASE, signal ? { signal } : {});
+export const getDomain = (signal?: AbortSignal) => get<DomainInfo>(BASE, { signal });
 export const putDomain = (host: string) => put<DomainInfo>(BASE, { host });
 export const deleteDomain = () => request<DomainInfo>(BASE, { method: "DELETE" });
 export const checkDomain = () => post<DomainInfo>(`${BASE}/check`, {});
@@ -54,7 +54,7 @@ export interface OrgCustomDomain {
   domain: DomainState | null;
 }
 export const getOrgCustomDomain = (orgID: number, signal?: AbortSignal) =>
-  get<OrgCustomDomain>(`/api/admin/organizations/${orgID}/custom-domain`, signal ? { signal } : {});
+  get<OrgCustomDomain>(`/api/admin/organizations/${orgID}/custom-domain`, { signal });
 export const putOrgCustomDomain = (orgID: number, until: string) =>
   put<OrgCustomDomain>(`/api/admin/organizations/${orgID}/custom-domain`, { until });
 
@@ -65,5 +65,5 @@ export interface DomainBrand {
   terms_url: string;
   privacy_url: string;
 }
-export const getDomainBrand = (signal?: AbortSignal) => get<DomainBrand>(`${BASE}/brand`, signal ? { signal } : {});
+export const getDomainBrand = (signal?: AbortSignal) => get<DomainBrand>(`${BASE}/brand`, { signal });
 export const putDomainBrand = (b: DomainBrand) => put<DomainBrand>(`${BASE}/brand`, b);

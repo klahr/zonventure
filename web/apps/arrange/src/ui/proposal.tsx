@@ -26,7 +26,7 @@ export interface Proposal {
 }
 
 /** base is /api/admin/orgs/me/proposal or /api/admin/adventures/{slug}/proposal. */
-export const getProposal = (base: string, signal?: AbortSignal) => get<Proposal>(base, signal ? { signal } : {});
+export const getProposal = (base: string, signal?: AbortSignal) => get<Proposal>(base, { signal });
 
 /** A held-back field's proposed value as text, "" when it has none. */
 export function proposedText(p: Proposal | null | undefined, key: string): string | undefined {

@@ -41,7 +41,7 @@ export interface QuoteRequest {
 export const listRequests = (status: string, signal?: AbortSignal) =>
   get<{ requests: QuoteRequest[]; counts: Partial<Record<QuoteStatus, number>> }>(
     `/api/admin/requests${status && status !== "all" ? `?status=${encodeURIComponent(status)}` : ""}`,
-    signal ? { signal } : {},
+    { signal },
   );
 
 export const updateRequest = (id: number, body: { status?: QuoteStatus; notes?: string }) => patch<QuoteRequest>(`/api/admin/requests/${id}`, body);
@@ -60,6 +60,6 @@ export interface QuoteSettings {
   off: string[];
 }
 
-export const getQuoteSettings = (signal?: AbortSignal) => get<QuoteSettings>("/api/admin/orgs/me/requests", signal ? { signal } : {});
+export const getQuoteSettings = (signal?: AbortSignal) => get<QuoteSettings>("/api/admin/orgs/me/requests", { signal });
 
 export const putQuoteSettings = (body: { open: boolean; intro: string; off: string[] }) => put<QuoteSettings>("/api/admin/orgs/me/requests", body);
