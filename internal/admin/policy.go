@@ -14,38 +14,15 @@ import (
 // inspecting message strings.
 var ErrForbidden = errors.New("forbidden")
 
-// AuthorizeAdventureRead checks the caller is allowed to read the
-// named adventure under the same visibility rules ListAdventures
-// applies: the published catalog visible to every org, org-owned
-// visible to that org's members, plus the share/grant cascade. Returns the adventure id and the owning org
-// on success.
+// AuthorizeAdventureEdit checks the caller may mutate the named
+// adventure's authored content: passes only for org_admins and
+// org_writers of the owning org (see canAuthor). org_member is
+// rejected — they can run events but not rewrite puzzle copy.
+// Returns the adventure id and the owning org on success.
 //
 // On miss returns sql.ErrNoRows (so callers can distinguish "no such
-// adventure" from "exists but you can't see it"); on policy denial
+// adventure" from "exists but you can't edit it"); on policy denial
 // returns ErrForbidden.
-func AuthorizeAdventureRead(ctx context.Context, db *sql.DB, slug string, user auth.User) (int64, sql.NullInt64, error) {
-	h := &Handlers{DB: db}
-	org, err := h.adventureOwner(ctx, slug)
-	if err != nil {
-		return 0, sql.NullInt64{}, err
-	}
-	// Reuse the staff-side visibility cascade so the MCP read path
-	// honours the same grant + share table the arranger UI does.
-	if !h.staffCanSeeAdventure(ctx, user, org, h.adventurePublished(ctx, slug), slug) {
-		return 0, sql.NullInt64{}, ErrForbidden
-	}
-	advID, err := adventureIDBySlug(ctx, db, slug)
-	if err != nil {
-		return 0, sql.NullInt64{}, err
-	}
-	return advID, org, nil
-}
-
-// AuthorizeAdventureEdit is the canAuthor counterpart: passes only
-// for callers who can mutate authored content (org_admins and
-// org_writers of the owning org). org_member is rejected — they can
-// run events but not rewrite puzzle copy. Same error contract as
-// AuthorizeAdventureRead.
 func AuthorizeAdventureEdit(ctx context.Context, db *sql.DB, slug string, user auth.User) (int64, sql.NullInt64, error) {
 	h := &Handlers{DB: db}
 	org, err := h.adventureOwner(ctx, slug)

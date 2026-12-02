@@ -421,7 +421,7 @@ func ImportEnvelopeJSON(ctx context.Context, db *sql.DB, manifestJSON []byte, ov
 // content through every MCP read would be wasteful).
 //
 // Used by the MCP get_adventure tool. Caller is responsible for
-// authorizing the slug first (AuthorizeAdventureRead).
+// authorizing the slug first (the MCP tools use AuthorizeAdventureEdit).
 func ExportAdventureEnvelopeJSON(ctx context.Context, db *sql.DB, advID int64) ([]byte, error) {
 	h := &Handlers{DB: db}
 	env, _, err := h.buildExport(ctx, advID)
