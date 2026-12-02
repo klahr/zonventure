@@ -19,6 +19,9 @@ func captureSink(t *testing.T) (*Sink, func() string) {
 	if err != nil {
 		t.Fatalf("temp: %v", err)
 	}
+	// Registered after t.TempDir(), so it runs first (cleanups are LIFO).
+	// Windows refuses to delete an open file, so the dir removal would fail.
+	t.Cleanup(func() { _ = f.Close() })
 	s := New(16, f)
 	return s, func() string {
 		_ = f.Sync()
