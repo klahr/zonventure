@@ -170,9 +170,9 @@ const (
 	// "logged in via recovery code" is visible in audit.
 	FactorRecoveryCode Factor = "recovery_code"
 	// FactorIdPPrimary is the primary credential when the user logged
-	// in via an external IdP (OIDC / SAML / Google Sign-in). Reserved
-	// for the future plugin work tracked in TODO #18 — no producer
-	// today.
+	// in via an external IdP. Set by the OIDC login callback (oidc.go)
+	// and by the TOTP handler when completing an OIDC-originated
+	// challenge; CompleteLogin marks such sessions via_sso.
 	FactorIdPPrimary Factor = "idp_primary"
 	// FactorIdPMFA is set alongside FactorIdPPrimary when the IdP
 	// asserted that an MFA step took place (OIDC `amr` includes
@@ -305,7 +305,7 @@ func VerifyPassword(ctx context.Context, db *sql.DB, identifier, password string
 // has already succeeded, recording the asserted factors that
 // produced it. The login handler calls this after VerifyPassword
 // (and, when TOTP is enrolled, after the TOTP challenge is also
-// consumed). Future OIDC handlers will reuse the same seam,
+// consumed). The OIDC callback (oidc.go) uses the same seam,
 // passing FactorIdPPrimary (and FactorIdPMFA if the IdP asserted
 // MFA) instead of FactorPassword.
 //
