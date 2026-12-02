@@ -13,7 +13,7 @@ import (
 
 // Middleware resolves the session cookie into a User and attaches it to the
 // request context. If no valid session is present it is a no-op; handlers
-// that require a user should use RequireUser or RequireRole.
+// that require a user should use RequireRole or RequireAnyRole.
 // lookupFailed, when set, answers a request whose session can't be looked
 // up (the database is down), so a page request gets an error page; nil
 // answers with a JSON error.
@@ -40,17 +40,6 @@ func Middleware(db *sql.DB, lookupFailed http.HandlerFunc) func(http.Handler) ht
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// RequireUser rejects requests that have no authenticated user.
-func RequireUser(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := FromContext(r.Context()); !ok {
-			httpx.Error(w, http.StatusUnauthorized, "login required")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // RequireRole rejects requests that either have no user or whose user does
