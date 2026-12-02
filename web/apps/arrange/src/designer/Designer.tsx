@@ -27,7 +27,6 @@ import {
   RotateCcw,
   Settings,
   Smartphone,
-  Tag,
   Undo2,
   UploadCloud,
   Users,
@@ -44,11 +43,8 @@ import {
   differs,
   mergeGraphs,
   emptyGraph,
-  moveNode,
-  neighbour,
   newNode,
   nodeBySlug,
-  portLabel,
   rebase,
   record,
   redo,
@@ -61,7 +57,6 @@ import {
   updateNode,
   emptyHistory,
   type AdventureMeta,
-  type Direction,
   type Envelope,
   type Graph,
   type GraphDiff,
@@ -81,10 +76,10 @@ import { firstPlaceOf } from "../pages/adventures/api.ts";
 import { useDialogs } from "../ui/dialogs.tsx";
 import { useAdventureWatch } from "../ui/live.ts";
 import { PresenceBar, holderOf, peerColor, usePresence, type Peer } from "../ui/presence.tsx";
-import { Canvas, cardSizes, type LiveFx } from "./Canvas.tsx";
+import { Canvas, cardSizes } from "./Canvas.tsx";
 import type { CanvasLive } from "./Live.tsx";
 import type { Mark } from "./NodeCard.tsx";
-import { CatchUpBanner, StepTalk, WorkPanel, cardTalk, catchUpOf, useCollab, type CatchUp } from "./Collab.tsx";
+import { CatchUpBanner, StepTalk, WorkPanel, useCollab } from "./Collab.tsx";
 import { useSession } from "../session.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { LanguageSwitch, LanguagesSettings, TranslatorModal, languageName, removeTranslation, translationLanguages } from "./Translate.tsx";
@@ -103,87 +98,33 @@ import { ThemePanel } from "./ThemePanel.tsx";
 import { StepSearch } from "./StepSearch.tsx";
 import { Tutorial } from "./Tutorial.tsx";
 import { Coach, TutorialList, TutorialPill } from "./Coach.tsx";
-import { checkInDraft, coachTutorials, DONE, freshOf, lastStep, loadCoach, questionStep, saveCoach, startRun, type CoachAct, type CoachProgress, type CoachRun, type TutorialId } from "./coach.ts";
+import { checkInDraft, coachTutorials, DONE, freshOf, lastStep, questionStep, startRun, type CoachAct, type CoachRun, type TutorialId } from "./coach.ts";
 import { START_TUTORIAL } from "../pages/dashboard/Onboarding.tsx";
-import { addChoiceAfter, addStepAfter, checkInStep, choiceDraft, emptyStep, loadTutorial, saveTutorial, welcomeStep, welcomeText, withHint, withText, withZoneName, type TutorialState, type TutorialStep } from "./tutorial.ts";
+import { addChoiceAfter, addStepAfter, checkInStep, choiceDraft, emptyStep, welcomeStep, welcomeText, withHint, withText, withZoneName, type TutorialStep } from "./tutorial.ts";
 import { AdventureSlug } from "./MediaEditor.tsx";
 import { CanvasContextMenu, type ContextMenuItem } from "./dz/CanvasContextMenu.tsx";
 import { DiffDialog, HelpModal, PublishCelebration, PublishLabelModal, TextChanges } from "./dz/dialogs.tsx";
-import { Button, ICON, IssueRow, IssuesButton, Modal, Notice, PromptModal, RailLayout } from "./dz/ui.tsx";
+import { Button, ICON, Modal, PromptModal, RailLayout } from "./dz/ui.tsx";
 import { ConceptIcon, RESOURCE } from "./dz/concepts.tsx";
 import { isNarrow as narrowScreen, isTouch } from "./device.ts";
 import { useToast } from "../ui/toast.tsx";
 import "./dz.css";
 import "./designer.css";
 import { errorText } from "../ui/load.ts";
+import { HistoryPanel } from "./HistoryPanel.tsx";
+import { IssuesPanel, type IssueKind } from "./IssuesPanel.tsx";
+import { HeldBar, SuggestionBar } from "./SuggestionBar.tsx";
+import { useCatchUp } from "./useCatchUp.ts";
+import { useCoach } from "./useCoach.ts";
+import { useDesignerKeys } from "./useDesignerKeys.ts";
+import { useFollowing } from "./useFollowing.ts";
+import { useFreshStep } from "./useFreshStep.ts";
+import { useLiveFx, type Saver } from "./useLiveFx.ts";
+import { useTightStrip } from "./useTightStrip.ts";
+import { useVersionHistory, type Preview, type Published } from "./useVersionHistory.ts";
 
 /** A section of Adventure settings. */
 type SettingsSection = ResourceSection | "look" | "languages" | "print";
-
-/** How long steps someone else changed stay highlighted. */
-const CHANGED_MS = 8000;
-/** How long arrivals, removals and new wires animate. */
-const FX_MS = 1400;
-/** How long, and how many, of others' doings the ticker shows. */
-const TICKER_MS = 20_000;
-const TICKER_MAX = 4;
-
-/** Who saved what someone else did: graph_saved, and their peer. */
-interface Saver {
-  saved_at: string;
-  by: string;
-  user_id: number;
-  assistant: boolean;
-  touched?: string[];
-  note?: string;
-  /** Their presence peer, when known: whom following follows. */
-  peer: string;
-}
-
-interface TickerEntry {
-  id: number;
-  at: number;
-  color: string;
-  assistant: boolean;
-  text: string;
-  note: string;
-  /** The step to go to. */
-  slug: string | null;
-}
-
-/** The steps of `next` that are new or differ from `prev`. */
-/**
- * Whether the toolbar's scrolling strip has run out of room for its
- * labels — beside the editing language and the issue counts it can at
- * any width — so it shows icons rather than a label cut off.
- */
-function useTightStrip(): [(el: HTMLDivElement | null) => void, boolean] {
-  const [tight, setTight] = useState(false);
-  const observer = useRef<ResizeObserver | null>(null);
-  const ref = useCallback((el: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    observer.current = null;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    // The width the labels need, measured while they show.
-    let full = 0;
-    const fit = () => {
-      if (!el.classList.contains("is-tight")) {
-        full = el.scrollWidth;
-        if (full > el.clientWidth) setTight(true);
-      } else if (el.clientWidth >= full) setTight(false);
-    };
-    const o = new ResizeObserver(fit);
-    o.observe(el);
-    for (const c of Array.from(el.children)) o.observe(c);
-    observer.current = o;
-  }, []);
-  return [ref, tight];
-}
-
-function changedSlugs(prev: Graph | null, next: Graph): Set<string> {
-  const before = new Map((prev?.nodes ?? []).map((n) => [n.slug, JSON.stringify(n)]));
-  return new Set(next.nodes.filter((n) => before.get(n.slug) !== JSON.stringify(n)).map((n) => n.slug));
-}
 
 const loadError = (e: unknown): Loaded => ({
   state: "error",
@@ -196,11 +137,6 @@ type Loaded =
   | { state: "error"; message: string; status?: number }
   | { state: "ready" };
 
-type Published = { version: number; label?: string } | null;
-
-/** A version being looked at instead of the draft (read-only). */
-type Preview = { version: number; graph: Graph };
-
 /** What the right-hand slot shows, dazyflow-style: one slot, many uses. */
 type Slot = "inspect" | "history" | "work";
 
@@ -209,11 +145,6 @@ type PublishAsk = { kind: "first" | "update" } | { kind: "rollback"; version: nu
 /** Autosave debounce, as dazyflow's useAutosave. */
 const AUTOSAVE_MS = 1500;
 const CELEBRATION_MS = 1200;
-
-const portLabelFor = (g: Graph, slug: string, port: string) => {
-  const n = nodeBySlug(g, slug);
-  return n ? portLabel(n, port, g.roles) : port;
-};
 
 const envelope = (g: Graph): Envelope => ({ format: FORMAT_V2, graph: cleanGraph(g) });
 
@@ -247,13 +178,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   const since = useRef<string | undefined>(undefined);
   // A save was refused because someone else saved first.
   const [conflict, setConflict] = useState(false);
-  // Steps someone else just changed, highlighted for a moment in their colour.
-  const [changed, setChanged] = useState<Map<string, string>>(() => new Map());
-  // Their arrivals, removals and wires, animated; fxSeq counts the saves shown.
-  const [fx, setFx] = useState<LiveFx | null>(null);
-  const [fxSeq, setFxSeq] = useState(0);
-  // What others did lately, in words.
-  const [ticker, setTicker] = useState<TickerEntry[]>([]);
   // Steps both this page and someone else changed: this page's kept.
   // Both changed the same thing: the steps, and the drafts to settle it
   // from. Nothing autosaves until the author keeps theirs or takes the
@@ -269,11 +193,10 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   const [takenOver, setTakenOver] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [slot, setSlot] = useState<Slot>("inspect");
-  const [issuePanel, setIssuePanel] = useState<"error" | "warning" | null>(null);
+  const [issuePanel, setIssuePanel] = useState<IssueKind | null>(null);
+  const inspect = useCallback(() => setSlot("inspect"), []);
 
-  const [versions, setVersions] = useState<adventures.GraphVersion[] | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [labelEditing, setLabelEditing] = useState<adventures.GraphVersion | null>(null);
   const [publishAsk, setPublishAsk] = useState<PublishAsk | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
@@ -298,31 +221,13 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   const [helpOpen, setHelpOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [kebab, setKebab] = useState<{ x: number; y: number } | null>(null);
-  // The tutorial's guide, when the author follows it on this adventure.
-  const [tutorial, setTutorialState] = useState<TutorialState | null>(() => loadTutorial(slug));
-  const setTutorial = useCallback(
-    (s: TutorialState | null) => {
-      setTutorialState(s);
-      saveTutorial(slug, s);
-    },
-    [slug],
-  );
-  // The tutorials on a desktop: which are done and the lesson under way,
-  // per account in this browser. Loaded once the account is known.
-  const [coach, setCoachState] = useState<CoachProgress | null>(null);
-  const setCoach = useCallback((f: (p: CoachProgress) => CoachProgress) => setCoachState((p) => (p ? f(p) : p)), []);
-  const tutorialDid = useCallback(
-    (x: TutorialStep) => {
-      setTutorialState((s) => {
-        if (!s || s.done.includes(x)) return s;
-        const next = { ...s, done: [...s.done, x] };
-        saveTutorial(slug, next);
-        return next;
-      });
-      setCoach((p) => (p.run && !p.run.flags.includes(x) ? { ...p, run: { ...p.run, flags: [...p.run.flags, x] } } : p));
-    },
-    [slug, setCoach],
-  );
+
+  const presence = usePresence();
+  const session = useSession();
+  const dialogs = useDialogs();
+  const me = session.state.status === "authenticated" ? session.state.user.id : 0;
+  // The tutorials: the phone guide on this adventure, the desktop lessons.
+  const { tutorial, setTutorial, coach, setCoach, tutorialDid } = useCoach(slug, me);
 
   const [simMode, setSimMode] = useState<SimMode>("step");
   const [simRestart, setSimRestart] = useState(0);
@@ -363,6 +268,30 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   // The toolbar's switch shows the steps in a translation; the inspector
   // then edits that translation, and the main language whatever is not text.
   const shownIn = graph && editLang !== mainLang ? (graph.translations?.[editLang] ?? {}) : undefined;
+  const ready = loaded.state === "ready";
+
+  // The latest draft and its saved base, for merging someone else's save
+  // into it from a socket callback.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+
+  // --- working together -------------------------------------------------------------
+
+  // Conversations, statuses and owners (Collab.tsx), and what changed
+  // since this author last looked.
+  const { collab, reload: reloadCollab } = useCollab(slug, ready);
+  const { catchUp, talk, staleCatchUp, dismissCatchUp } = useCatchUp({ slug, ready, collab, draft, draftRef, me, selected });
+  const showCanvas = useCallback(() => setListView(false), []);
+  const { following, followed, flyTo, follow, stopFollowing, followSave, choose } = useFollowing({
+    others: presence.others,
+    select: setSelected,
+    inspect,
+    showCanvas,
+  });
+  // What others did, shown as it happens.
+  const { changed, fx, fxSeq, ticker, show, tell } = useLiveFx(t, followSave);
 
   // --- load -------------------------------------------------------------------
 
@@ -422,9 +351,9 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
       if (readOnly) return;
       setHistory((h) => record(h, g, Date.now()));
       // The catch-up is for arriving; once the author edits, it is stale.
-      setCatchUp(null);
+      staleCatchUp();
     },
-    [readOnly],
+    [readOnly, staleCatchUp],
   );
   // The main language is the adventure's setting, saved straight away;
   // the draft's copy too, so the simulator and the next save agree with
@@ -457,57 +386,10 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   // Comparing serialises both graphs, so it runs when they change, not on
   // every render — presence, the ticker and saving flags render often.
   const unsaved = useMemo(() => !!draft && draft !== saved && (saved === null || differs(draft, saved)), [draft, saved]);
-  // The latest draft and its saved base, for merging someone else's save
-  // into it from a socket callback.
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const savedRef = useRef(saved);
-  savedRef.current = saved;
   // Someone else saved while this page's own save was on its way.
   const missed = useRef<Saver | null>(null);
 
   // --- someone else's saves ---------------------------------------------------------
-
-  /**
-   * Shows what someone else just did: the steps they changed glow in
-   * their colour, new ones pop in, removed ones fade out where they were,
-   * new wires draw themselves, and the ticker says it in words.
-   */
-  const show = useCallback(
-    (prev: Graph | null, next: Graph, who: Saver) => {
-      const color = peerColor({ user_id: who.user_id, kind: who.assistant ? "assistant" : "human" });
-      const touched = changedSlugs(prev, next);
-      const before = new Set((prev?.nodes ?? []).map((n) => n.slug));
-      const after = new Set(next.nodes.map((n) => n.slug));
-      const arrived = new Set([...after].filter((x) => !before.has(x)));
-      const leaving = (prev?.nodes ?? []).filter((n) => !after.has(n.slug));
-      const wires = new Set((prev?.edges ?? []).map((e) => `${e.from}:${e.from_port}>${e.to}`));
-      const wired = new Set(next.edges.filter((e) => !wires.has(`${e.from}:${e.from_port}>${e.to}`)).map((e) => `${e.from}:${e.from_port}`));
-      setChanged(new Map([...touched].map((x) => [x, color])));
-      setFx({ arrived, leaving, wired });
-      setFxSeq((n) => n + 1);
-
-      const title = (g: Graph | null, x: string) => g?.nodes.find((n) => n.slug === x)?.title || x;
-      const name = who.assistant ? t.t("{{name}}'s assistant", { name: who.by }) : who.by;
-      const edited = [...touched].filter((x) => !arrived.has(x));
-      const text =
-        arrived.size + leaving.length + edited.length === 0
-          ? wired.size
-            ? t.t("{{name}} rewired the flow", { name })
-            : t.t("{{name}} saved", { name })
-          : arrived.size + leaving.length + edited.length > 1
-            ? t.t("{{name}} changed {{n}} steps", { name, n: arrived.size + leaving.length + edited.length })
-            : arrived.size
-              ? t.t("{{name}} added “{{step}}”", { name, step: title(next, [...arrived][0]!) })
-              : leaving.length
-                ? t.t("{{name}} removed “{{step}}”", { name, step: leaving[0]!.title || leaving[0]!.slug })
-                : t.t("{{name}} changed “{{step}}”", { name, step: title(next, edited[0]!) });
-      const go = [...arrived][0] ?? edited[0] ?? null;
-      setTicker((ts) => [{ id: Date.now() + Math.random(), at: Date.now(), color, assistant: who.assistant, text, note: who.note || "", slug: go }, ...ts].slice(0, TICKER_MAX));
-      if (go && followRef.current && followRef.current === who.peer) setFlyTo((f) => ({ slug: go, seq: (f?.seq ?? 0) + 1 }));
-    },
-    [t],
-  );
 
   /**
    * Loads the draft someone else saved, as an ordinary edit that can be
@@ -596,10 +478,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
     return () => clearTimeout(id);
   }, [unsaved, readOnly, conflict, clash, loaded.state, saveNow, online]);
 
-  const presence = usePresence();
-  const session = useSession();
-  const dialogs = useDialogs();
-
   // Removing a language deletes all its texts, so one with texts takes the
   // password and is saved at once with it; the server refuses it otherwise.
   const removeLanguage = async (l: string) => {
@@ -629,17 +507,9 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
       return;
     }
   };
-  const me = session.state.status === "authenticated" ? session.state.user.id : 0;
-  useEffect(() => {
-    if (me) setCoachState(loadCoach(me));
-  }, [me]);
-  useEffect(() => {
-    if (me && coach) saveCoach(me, coach);
-  }, [me, coach]);
-  const { collab, reload: reloadCollab } = useCollab(slug, loaded.state === "ready");
   const busy = useRef({ saving, readOnly });
   busy.current = { saving, readOnly };
-  const live = useAdventureWatch(loaded.state === "ready" ? slug : null, (m) => {
+  const live = useAdventureWatch(ready ? slug : null, (m) => {
     if (presence.take(m)) return;
     if (m.kind === "collab_changed") {
       reloadCollab();
@@ -663,15 +533,7 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
                   : d.kind === "rejected" && step
                     ? t.t("{{name}} declined a suggestion on “{{step}}”", { name, step })
                     : "";
-      if (text) {
-        const color = peerColor({ user_id: d.user_id, kind: d.assistant ? "assistant" : "human" });
-        // The same news again within moments — two reactions — says nothing new.
-        setTicker((ts) =>
-          ts[0]?.text === text && Date.now() - ts[0].at < 10_000
-            ? ts
-            : [{ id: Date.now() + Math.random(), at: Date.now(), color, assistant: d.assistant, text, note: "", slug: d.node || null }, ...ts].slice(0, TICKER_MAX),
-        );
-      }
+      if (text) tell({ color: peerColor({ user_id: d.user_id, kind: d.assistant ? "assistant" : "human" }), assistant: d.assistant, text, slug: d.node || null });
       return;
     }
     if (m.kind !== "graph_saved") return;
@@ -697,44 +559,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
     if (live.state === "live") live.send("focus", { node: focus });
   }, [focus, live]);
 
-  // Following someone: the canvas keeps to their view, or flies to each
-  // step an assistant works on. Following ends when they leave, or when
-  // the author moves the canvas or presses Escape.
-  const [following, setFollowing] = useState<string | null>(null);
-  const [flyTo, setFlyTo] = useState<{ slug: string; seq: number } | null>(null);
-  const followRef = useRef(following);
-  followRef.current = following;
-  const followed = presence.others.find((p) => p.id === following) ?? null;
-  useEffect(() => {
-    if (following && !followed) setFollowing(null);
-  }, [following, followed]);
-  useEffect(() => {
-    if (!following) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFollowing(null);
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [following]);
-  const follow = useCallback((p: Peer | null) => {
-    setFollowing(p?.id ?? null);
-    if (p) setListView(false);
-    const at = p?.focus ?? p?.touched?.[0];
-    if (p?.kind === "assistant" && at) setFlyTo((f) => ({ slug: at, seq: (f?.seq ?? 0) + 1 }));
-  }, []);
-  const stopFollowing = useCallback(() => setFollowing(null), []);
-  // Following mirrors their inspector too: the step they have open opens
-  // here — read-only, as they hold it — and closes when they close it.
-  // An assistant's step is the one it last worked on.
-  const followedStep = followed ? (followed.focus ?? (followed.kind === "assistant" ? followed.touched?.[0] : undefined) ?? null) : null;
-  useEffect(() => {
-    if (!following) return;
-    setSelected(followedStep);
-    if (followedStep) setSlot("inspect");
-  }, [following, followedStep]);
-  // The author picking or closing a step themselves stops following.
-  const choose = useCallback((x: string | null) => {
-    if (followRef.current) setFollowing(null);
-    setSelected(x);
-  }, []);
   const canvasLive = useMemo<CanvasLive>(
     () => ({ peers: presence.others, pointers: presence.pointers, send: live.send, following, flyTo, onUserMove: stopFollowing }),
     [presence.others, presence.pointers, live.send, following, flyTo, stopFollowing],
@@ -750,22 +574,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
     }
     return out;
   }, [presence.others]);
-
-  useEffect(() => {
-    if (!changed.size) return;
-    const id = setTimeout(() => setChanged(new Map()), CHANGED_MS);
-    return () => clearTimeout(id);
-  }, [changed]);
-  useEffect(() => {
-    if (!fx) return;
-    const id = setTimeout(() => setFx(null), FX_MS);
-    return () => clearTimeout(id);
-  }, [fx]);
-  useEffect(() => {
-    if (!ticker.length) return;
-    const id = setTimeout(() => setTicker((ts) => ts.filter((x) => Date.now() - x.at < TICKER_MS)), 1000);
-    return () => clearTimeout(id);
-  }, [ticker]);
 
   // Validation between autosaves, so badges follow the author quickly —
   // only for the author's own edits: a draft just loaded, saved or pulled
@@ -794,72 +602,14 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
     return () => window.removeEventListener("beforeunload", onBefore);
   }, [unsaved]);
 
-  // --- publish ----------------------------------------------------------------------
+  // --- issues -----------------------------------------------------------------------
 
-  // A step just added is left alone while the author fills it in: its
-  // problems — no prompt yet, no answer — are what "new" means, and a
-  // card that opens covered in red reads as a mistake. They appear once
-  // the author moves on to another step. The toolbar's counts still
-  // include them, so nothing publishes unnoticed.
-  const [fresh, setFresh] = useState<string | null>(null);
-  const knownSlugs = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (!draft) return;
-    const now = new Set(draft.nodes.map((n) => n.slug));
-    const before = knownSlugs.current;
-    knownSlugs.current = now;
-    const added = before ? [...now].filter((x) => !before.has(x)) : [];
-    if (added.length === 1) setFresh(added[0]!);
-  }, [draft]);
-  useEffect(() => {
-    if (fresh && selected !== fresh) setFresh(null);
-  }, [selected, fresh]);
+  // A step just added keeps its problems to itself while the author
+  // fills it in. The toolbar's counts still include them, so nothing
+  // publishes unnoticed.
+  const fresh = useFreshStep(draft, selected);
   const shownIssues = fresh ? issues.filter((i) => i.node !== fresh) : issues;
 
-
-  // --- working together -------------------------------------------------------------
-
-  // Conversations, statuses and owners (Collab.tsx), and what changed
-  // since this author last looked.
-  const [unseen, setUnseen] = useState<Set<string>>(() => new Set());
-  const [catchUp, setCatchUp] = useState<CatchUp | null>(null);
-  const caughtUp = useRef(false);
-  useEffect(() => {
-    if (caughtUp.current || loaded.state !== "ready" || !collab || !draft) return;
-    caughtUp.current = true;
-    const ac = new AbortController();
-    adventures
-      .getSeen<Graph>(slug, ac.signal)
-      .then((seen) => {
-        const c = catchUpOf(seen, draftRef.current ?? draft, collab, me, diffGraphs);
-        if (c) {
-          setCatchUp(c);
-          setUnseen(new Set([...c.diff.added, ...c.diff.changed].map((x) => x.slug)));
-        }
-        return adventures.markSeen(slug);
-      })
-      .catch(() => {
-        /* without it there is just no summary */
-      });
-  }, [loaded.state, collab, draft, slug, me]);
-  // What the author saw while here counts as seen when they leave.
-  useEffect(() => {
-    if (loaded.state !== "ready") return;
-    const leave = () => void adventures.markSeen(slug, true).catch(() => {});
-    window.addEventListener("pagehide", leave);
-    return () => {
-      window.removeEventListener("pagehide", leave);
-      leave();
-    };
-  }, [loaded.state, slug]);
-  useEffect(() => {
-    if (selected && unseen.has(selected)) setUnseen((u) => {
-      const next = new Set(u);
-      next.delete(selected);
-      return next;
-    });
-  }, [selected, unseen]);
-  const talk = useMemo(() => cardTalk(collab, unseen, me), [collab, unseen, me]);
   const openThreads = collab?.threads.filter((th) => !th.resolved_at).length ?? 0;
   // Publishing while steps are still being worked on deserves a word —
   // once the authors use statuses at all.
@@ -868,6 +618,23 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   const errors = issues.filter((i) => i.severity === "error");
   const warnings = issues.filter((i) => i.severity === "warning");
   const dirty = published === null ? true : serverDirty || unsaved;
+
+  // --- history ------------------------------------------------------------------------
+
+  const { versions, loadVersions, openHistory, previewVersion, restore, labelEditing, setLabelEditing, saveLabel } = useVersionHistory({
+    slug,
+    version,
+    ready,
+    published,
+    setPublished,
+    setPreview,
+    showHistory: () => setSlot("history"),
+    deselect: () => setSelected(null),
+    restoreGraph: (g) => setHistory((h) => record(h, g, Date.now())),
+    onError: setSaveError,
+  });
+
+  // --- publish ----------------------------------------------------------------------
 
   const doPublish = async (ask: PublishAsk, label: string) => {
     setPublishAsk(null);
@@ -914,132 +681,19 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
     }
   };
 
-  // --- history ------------------------------------------------------------------------
-
-  const loadVersions = useCallback(async () => {
-    try {
-      setVersions((await adventures.listVersions(slug)).versions);
-    } catch {
-      setVersions([]);
-    }
-  }, [slug]);
-
-  const openHistory = () => {
-    setSlot("history");
-    setVersions(null);
-    void loadVersions();
-  };
-
-  const previewVersion = async (v: number) => {
-    try {
-      const r = await adventures.getVersion<Envelope, Report>(slug, v);
-      setPreview({ version: v, graph: r.envelope.graph });
-      setSelected(null);
-    } catch (e) {
-      setSaveError(errorText(e));
-    }
-  };
-
-  // Opened on a version (an event's link to what it plays): show it once loaded.
-  const openedVersion = useRef<number | null>(null);
-  useEffect(() => {
-    if (!version || openedVersion.current === version || loaded.state !== "ready") return;
-    openedVersion.current = version;
-    openHistory();
-    void previewVersion(version);
-  }, [version, loaded.state]);
-
-  // Restore makes the old version the new draft — undoable, like any edit.
-  const restore = () => {
-    if (!preview) return;
-    const g = preview.graph;
-    setPreview(null);
-    setHistory((h) => record(h, g, Date.now()));
-  };
-
-  const saveLabel = async (v: adventures.GraphVersion, label: string) => {
-    setLabelEditing(null);
-    try {
-      await adventures.labelVersion(slug, v.version, label);
-      void loadVersions();
-      if (published?.version === v.version) setPublished({ ...published, label });
-    } catch (e) {
-      setSaveError(errorText(e));
-    }
-  };
-
   // --- keyboard ----------------------------------------------------------------------
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const inField = (e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]");
-      const mod = e.ctrlKey || e.metaKey;
-      const k = e.key.toLowerCase();
-      if (!mod && !inField && e.key === "?") {
-        setHelpOpen(true);
-        return;
-      }
-      if (!mod && !inField && e.key === "/") {
-        e.preventDefault();
-        setSearchOpen(true);
-        return;
-      }
-      if (!mod && !inField && !e.altKey && e.key === "a") {
-        e.preventDefault();
-        addNext();
-        return;
-      }
-      if (!mod) return;
-      if (k === "s") {
-        // Saving is automatic; Ctrl+S saves now rather than doing nothing.
-        e.preventDefault();
-        void saveNow();
-      } else if (k === "k") {
-        e.preventDefault();
-        setListView(false);
-        setPaletteRequest((n) => n + 1);
-      } else if (!inField && k === "z" && !e.shiftKey) {
-        e.preventDefault();
-        doUndo();
-      } else if (!inField && (k === "y" || (k === "z" && e.shiftKey))) {
-        e.preventDefault();
-        doRedo();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [doUndo, doRedo, saveNow, addNext]);
-
-  // h/j/k/l and the arrows move the selection along the flow; Shift+arrow
-  // moves the selected step. Captured on the way down, so React Flow's own
-  // arrow handling on a focused step never moves it as well.
-  useEffect(() => {
-    const dirs: Record<string, Direction> = {
-      h: "prev", ArrowLeft: "prev", l: "next", ArrowRight: "next", j: "down", ArrowDown: "down", k: "up", ArrowUp: "up",
-    };
-    const steps: Record<string, [number, number]> = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
-    const onKey = (e: KeyboardEvent) => {
-      const dir = dirs[e.key];
-      if (!dir || !graph || e.ctrlKey || e.metaKey || e.altKey) return;
-      // A control that takes the arrows itself — the outline's move handle — keeps them.
-      if ((e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable], [data-own-arrows]")) return;
-      if (document.querySelector('[aria-modal="true"]')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.shiftKey) {
-        const n = selected ? nodeBySlug(graph, selected) : undefined;
-        const d = steps[e.key];
-        if (n && d && !readOnly) change(moveNode(graph, n.slug, (n.x ?? 0) + d[0], (n.y ?? 0) + d[1]));
-        return;
-      }
-      const to = neighbour(graph, selected, dir);
-      if (!to) return;
-      setSelected(to);
-      setRevealRequest((n) => n + 1);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [graph, selected, readOnly, change]);
+  const openHelp = useCallback(() => setHelpOpen(true), []);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openPalette = useCallback(() => {
+    setListView(false);
+    setPaletteRequest((n) => n + 1);
+  }, []);
+  const moveTo = useCallback((to: string) => {
+    setSelected(to);
+    setRevealRequest((n) => n + 1);
+  }, []);
+  useDesignerKeys({ graph, selected, readOnly, change, addNext, saveNow, undo: doUndo, redo: doRedo, openHelp, openSearch, openPalette, moveTo });
 
   // --- derived ----------------------------------------------------------------------
 
@@ -1157,20 +811,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
   if (!graph) return null;
 
   const isLive = published !== null;
-  const issueRows = (list: Issue[]) =>
-    list.map((i, k) => (
-      <IssueRow
-        key={k}
-        text={<IssueText graph={graph} issue={i} />}
-        actions={
-          i.node ? (
-            <Button variant="link" onClick={() => jumpTo(i)}>{t.t("Show")}</Button>
-          ) : i.code.startsWith("print.") ? (
-            <Button variant="link" onClick={() => openSettings("print")}>{t.t("Show")}</Button>
-          ) : undefined
-        }
-      />
-    ));
   const kebabItems: ContextMenuItem[] = [
     // Saved first: renaming the adventure moves its draft along with it.
     { label: t.t("Edit details"), icon: <Pencil size={ICON.sm} />, onClick: () => void (async () => { if (unsaved && !(await saveNow())) return; setDetailsOpen(true); })() },
@@ -1417,26 +1057,15 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
               </Button>
             )}
 
-            <IssuesButton
-              kind="error"
-              count={errors.length}
-              title={t.plural(errors.length, { one: t.t("{{n}} error"), other: t.t("{{n}} errors") })}
-              heading={t.plural(errors.length, { one: t.t("{{n}} error to fix before publishing"), other: t.t("{{n}} errors to fix before publishing") })}
-              open={issuePanel === "error"}
-              onOpenChange={(o) => setIssuePanel(o ? "error" : null)}
-            >
-              {issueRows(errors)}
-            </IssuesButton>
-            <IssuesButton
-              kind="warning"
-              count={warnings.length}
-              title={t.plural(warnings.length, { one: t.t("{{n}} warning"), other: t.t("{{n}} warnings") })}
-              heading={t.plural(warnings.length, { one: t.t("{{n}} warning"), other: t.t("{{n}} warnings") })}
-              open={issuePanel === "warning"}
-              onOpenChange={(o) => setIssuePanel(o ? "warning" : null)}
-            >
-              {issueRows(warnings)}
-            </IssuesButton>
+            <IssuesPanel
+              graph={graph}
+              errors={errors}
+              warnings={warnings}
+              open={issuePanel}
+              onOpenChange={setIssuePanel}
+              onJump={jumpTo}
+              onPrint={() => openSettings("print")}
+            />
 
             {/* The one place to publish. A button, not a switch: publishing
                 makes a version, it is not a setting to turn off again. With
@@ -1548,10 +1177,7 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
               <CatchUpBanner
                 catchUp={catchUp}
                 onShowTalk={() => setSlot("work")}
-                onDismiss={() => {
-                  setCatchUp(null);
-                  setUnseen(new Set());
-                }}
+                onDismiss={dismissCatchUp}
               />
             )}
             {clash && (
@@ -1756,7 +1382,7 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
                 {t.t("Viewing version {{n}}", { n: preview.version })}
               </span>
               <div className="history-preview-actions">
-                <Button variant="primary" onClick={restore}>
+                <Button variant="primary" onClick={() => restore(preview)}>
                   <RotateCcw size={ICON.sm} />
                   {t.t("Restore this version")}
                 </Button>
@@ -1860,38 +1486,16 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
                   <div key={fxSeq} className="inspector__flash" style={{ "--changed": changed.get(node.slug) } as React.CSSProperties} aria-hidden />
                 )}
                 {proposing ? (
-                  <div className="inspector__held suggest-bar" role="status">
-                    <span>
-                      <strong>{t.t("Suggesting a change.")}</strong> {t.t("Your edits here are a proposal: the step itself is not touched until it is accepted.")}
-                    </span>
-                    <input
-                      className="field__input"
-                      value={proposing.note}
-                      placeholder={t.t("Why? (optional)")}
-                      aria-label={t.t("Why?")}
-                      onChange={(e) => setSuggesting((x) => x && { ...x, note: e.target.value })}
-                    />
-                    <span className="suggest-bar__actions">
-                      <Button size="sm" variant="primary" disabled={!proposed || sendingSuggestion} loading={sendingSuggestion} onClick={() => void sendSuggestion()}>
-                        {t.t("Send suggestion")}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setSuggesting(null)}>
-                        {t.t("Discard")}
-                      </Button>
-                    </span>
-                  </div>
+                  <SuggestionBar
+                    note={proposing.note}
+                    canSend={proposed}
+                    sending={sendingSuggestion}
+                    onNote={(note) => setSuggesting((x) => x && { ...x, note })}
+                    onSend={() => void sendSuggestion()}
+                    onDiscard={() => setSuggesting(null)}
+                  />
                 ) : (
-                  holder && (
-                    <div className="inspector__held" role="status" style={{ "--peer": peerColor(holder) } as React.CSSProperties}>
-                      <span>{t.t("{{name}} is editing this step. Your changes would mix with theirs.", { name: holder.name.replace(/@.*/, "") })}</span>
-                      <Button size="sm" variant="primary" onClick={() => startSuggesting(node)}>
-                        {t.t("Suggest a change")}
-                      </Button>
-                      <Button size="sm" onClick={() => setTakenOver((s) => new Set(s).add(node.slug))}>
-                        {t.t("Edit anyway")}
-                      </Button>
-                    </div>
-                  )
+                  holder && <HeldBar holder={holder} onSuggest={() => startSuggesting(node)} onTakeOver={() => setTakenOver((s) => new Set(s).add(node.slug))} />
                 )}
                 <EditingAs.Provider value={proposing ? { suggesting: true } : shownIn ? { translating: { lang: editLang, mainName: languageName(mainLang), tr: shownIn } } : {}}>
                   <Inspector
@@ -2159,108 +1763,6 @@ export function Designer({ slug, version }: { slug: string; version?: number }) 
         />
       )}
       {celebrate && <PublishCelebration />}
-    </div>
-  );
-}
-
-/**
- * A print material's missing file, in the author's words: the server's
- * check names the language by its code.
- */
-function printIssue(issue: Issue, t: ReturnType<typeof useT>): string | null {
-  const m = /^print material "(.*)" (is posted but )?has no file for ([a-z-]+)$/.exec(issue.message);
-  if (!m || !issue.code.startsWith("print.")) return null;
-  const vars = { name: m[1]!, lang: languageName(m[3]!) };
-  return m[2] ? t.t("Print material “{{name}}” is posted but has no file in {{lang}}.", vars) : t.t("Print material “{{name}}” has no file in {{lang}}.", vars);
-}
-
-function IssueText({ graph, issue }: { graph: Graph; issue: Issue }) {
-  const t = useT();
-  return (
-    <>
-      {issue.node && (
-        <strong>
-          {nodeBySlug(graph, issue.node)?.title || issue.node}
-          {issue.port ? ` · ${portLabelFor(graph, issue.node, issue.port)}` : ""}:{" "}
-        </strong>
-      )}
-      {printIssue(issue, t) ?? t.t(issue.message)}
-    </>
-  );
-}
-
-/** Version history (dazyflow's .history-panel), in the right slot. */
-function HistoryPanel({
-  versions,
-  published,
-  preview,
-  publishing,
-  onClose,
-  onPreview,
-  onLabel,
-  onMakeLive,
-}: {
-  versions: adventures.GraphVersion[] | null;
-  published: Published;
-  preview: number | null;
-  publishing: boolean;
-  onClose: () => void;
-  onPreview: (v: number) => void;
-  onLabel: (v: adventures.GraphVersion) => void;
-  onMakeLive: (v: adventures.GraphVersion) => void;
-}) {
-  const t = useT();
-  const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-  return (
-    <div className="history-panel dz-history-in-slot">
-      <div className="history-panel-head">
-        <strong>{t.t("Version history")}</strong>
-        <Button size="icon" onClick={onClose} aria-label={t.t("Dismiss")}>
-          <X size={ICON.md} />
-        </Button>
-      </div>
-      {versions === null ? (
-        <Notice>{t.t("Loading…")}</Notice>
-      ) : versions.length === 0 ? (
-        <Notice>{t.t("No published versions yet.")}</Notice>
-      ) : (
-        <ul className="history-list">
-          {versions.map((v, i) => (
-            <li key={v.version}>
-              <Button className={`history-row${preview === v.version ? " active" : ""}`} onClick={() => onPreview(v.version)} title={when(v.created_at)}>
-                <span className="history-row-when">
-                  {i === 0 ? t.t("Newest version") : when(v.created_at)} · v{v.version}
-                </span>
-                <span className="history-row-meta">
-                  {v.author && <span className="history-row-author">{v.author}</span>}
-                  {v.label && (
-                    <span className="history-badge label" title={t.t("This version's label.")}>
-                      <Tag className="icon-lede" size={ICON.xs} />
-                      {v.label}
-                    </span>
-                  )}
-                  {published?.version === v.version && (
-                    <span className="history-badge live" title={t.t("The live version — the one new events play.")}>
-                      <Rocket className="icon-lede" size={ICON.xs} />
-                      {t.t("Live version")}
-                    </span>
-                  )}
-                </span>
-              </Button>
-              <Button variant="ghost" size="sm" className="history-label-btn" onClick={() => onLabel(v)} title={t.t("Name this version so it's easy to find later.")}>
-                <Tag size={ICON.xs} />
-                {v.label ? t.t("Rename label") : t.t("Label")}
-              </Button>
-              {published?.version !== v.version && (
-                <Button className="history-makelive" onClick={() => onMakeLive(v)} disabled={publishing} title={t.t("Make this the live version — new events play it from now on.")}>
-                  <Rocket size={ICON.xs} />
-                  {t.t("Publish this version")}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }
