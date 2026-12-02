@@ -403,7 +403,7 @@ func legalUnconfiguredHTML(missing []string, lang string) string {
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/fontface.css">
 <link rel="stylesheet" href="/assets/page-tokens.css">
-<script>(function(){try{var v=localStorage.getItem('zv-theme');if(v==='light'||v==='dark')document.documentElement.setAttribute('data-theme',v);}catch(e){}})();</script>
+` + themeInitScript + `
 <style>
   body { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
   .card { max-width: 30rem; padding: 2rem; background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); box-shadow: var(--shadow); }

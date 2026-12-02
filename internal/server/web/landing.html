@@ -77,9 +77,8 @@
 <link rel="stylesheet" href="/assets/topbar.css">
 <script defer src="/assets/topbar.js"></script>
 <!-- Apply persisted theme synchronously to dodge a light-on-load
-     flash for saved-dark visitors. topbar.js does this too on init,
-     but `defer` runs after parse — too late. -->
-<script>(function(){try{var v=localStorage.getItem('zv-theme');if(v==='light'||v==='dark')document.documentElement.setAttribute('data-theme',v);}catch(e){}})();</script>
+     flash for saved-dark visitors (themeInitScript in landing.go). -->
+{{THEME_INIT}}
 <style>
   /* Design tokens, .btn, .skip-link, focus outlines, prefers-reduced-motion
      all live in /assets/page-tokens.css. Page-specific overrides below. */

@@ -4,10 +4,12 @@
  *      Only runs on pages that opt in via `<body class="has-hero">`.
  *      Pages without a dark hero (e.g. /manual) keep the topbar's
  *      light glass bar throughout.
- *   2. Theme. Reads `localStorage.zv-theme` and applies it as a
- *      `data-theme` attribute on <html>. Renders a small toggle
- *      button next to the language picker (at the start of the nav
- *      on pages without one: privacy, terms) that cycles
+ *   2. Theme. The saved `localStorage.zv-theme` is already applied
+ *      as `data-theme` on <html> by the inline pre-paint script each
+ *      page gets via {{THEME_INIT}} (themeInitScript in landing.go).
+ *      This file renders a small toggle button next to the language
+ *      picker (at the start of the nav on pages without one: privacy,
+ *      terms) that cycles
  *      Light → Dark → Auto (= follow system). The same key is
  *      shared with /play and /arrange so a visitor's choice
  *      round-trips across the whole product.
@@ -15,15 +17,6 @@
  * Both pieces run after `defer` so the DOM is parsed; no
  * synchronous render dependencies inside the page body.
  */
-
-(function applyStoredTheme() {
-  try {
-    var saved = localStorage.getItem('zv-theme');
-    if (saved === 'light' || saved === 'dark') {
-      document.documentElement.setAttribute('data-theme', saved);
-    }
-  } catch (e) { /* private mode, etc — defaults still apply */ }
-})();
 
 (function scrollFade() {
   var bar = document.querySelector('.topbar');

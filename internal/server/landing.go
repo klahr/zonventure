@@ -451,6 +451,14 @@ func resolveLang(w http.ResponseWriter, r *http.Request) string {
 	return "en"
 }
 
+// themeInitScript applies the visitor's saved theme (the `zv-theme`
+// localStorage key topbar.js's toggle writes) to <html> before first
+// paint. It has to be inline and synchronous: topbar.js is `defer`red,
+// which runs after parse and would flash the default theme. Every
+// server-rendered page gets it through the {{THEME_INIT}} placeholder
+// so the key and values live in one place.
+const themeInitScript = `<script>(function(){try{var v=localStorage.getItem('zv-theme');if(v==='light'||v==='dark')document.documentElement.setAttribute('data-theme',v);}catch(e){}})();</script>`
+
 // topbarSubs returns just the topbar-related substitutions: the
 // strings every page that ships the shared topbar needs (lang code,
 // nav labels, picker active-class flags). Used by `renderTopbarPage`
@@ -459,6 +467,7 @@ func resolveLang(w http.ResponseWriter, r *http.Request) string {
 // the caller's locale.
 func topbarSubs(s landingStrings, lang string) [][2]string {
 	return [][2]string{
+		{"{{THEME_INIT}}", themeInitScript},
 		{"{{LANG_CODE}}", s.LangCode},
 		{"{{LANG_ARIA}}", s.LangAriaLabel},
 		{"{{SKIP_TO_CONTENT}}", s.SkipToContent},
@@ -881,6 +890,7 @@ func renderErrorPage(w http.ResponseWriter, r *http.Request, status int, title, 
 	lang := resolveLang(w, r)
 	s := landingLocales[lang]
 	subs := [][2]string{
+		{"{{THEME_INIT}}", themeInitScript},
 		{"{{LANG_CODE}}", lang},
 		{"{{STATUS_CODE}}", strconv.Itoa(status)},
 		{"{{NOT_FOUND_TITLE}}", title},
