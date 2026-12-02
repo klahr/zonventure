@@ -19,7 +19,6 @@ package admin
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -296,12 +295,4 @@ func (h *Handlers) MigrateMaintenance(w http.ResponseWriter, r *http.Request) {
 		On:          settings.MaintenanceMode(),
 		PinnedByEnv: settings.MaintenancePinnedByEnv(),
 	})
-}
-
-// EncodeOrgManifestJSON is a small helper used by the CLI fallback
-// (cmd/server/migrate.go) to dump the manifest portion of a bundle
-// without round-tripping through the zip writer. Lives here so the
-// types it touches stay package-private.
-func EncodeOrgManifestJSON(env orgExportEnvelope) ([]byte, error) {
-	return json.MarshalIndent(env, "", "  ")
 }
