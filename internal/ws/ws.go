@@ -112,12 +112,6 @@ func (c *Conn) Close() {
 	_ = c.c.Close(websocket.StatusNormalClosure, "")
 }
 
-// CloseWithReason is like Close but reports a status + short reason.
-func (c *Conn) CloseWithReason(status websocket.StatusCode, reason string) {
-	c.cancel()
-	_ = c.c.Close(status, reason)
-}
-
 // writer drains out and writes to the underlying conn. Also emits a ping
 // every 30s so NAT timeouts can't silently eat an idle connection.
 func (c *Conn) writer() {
