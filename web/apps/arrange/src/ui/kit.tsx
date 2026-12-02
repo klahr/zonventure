@@ -250,8 +250,3 @@ export function ErrorBox({ message, retry, retryLabel }: { message: string; retr
     </div>
   );
 }
-
-/** Visually hidden, still read out. */
-export function SrOnly({ children }: { children: ReactNode }) {
-  return <span className="cs-sr">{children}</span>;
-}
