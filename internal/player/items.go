@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	qrcode "github.com/skip2/go-qrcode"
+	"github.com/klahr/zonventure/internal/qrpng"
 
 	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/graph/session"
@@ -67,7 +67,7 @@ func (h *Handlers) PostGiveItem(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "making code failed", err)
 		return
 	}
-	png, err := qrcode.Encode(giftPrefix+code, qrcode.Medium, 320)
+	png, err := qrpng.Encode(giftPrefix+code, 320)
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "drawing code failed", err)
 		return

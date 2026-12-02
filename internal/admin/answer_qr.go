@@ -8,7 +8,7 @@ import (
 	"net/http"
 
 	"github.com/go-pdf/fpdf"
-	"github.com/skip2/go-qrcode"
+	"github.com/klahr/zonventure/internal/qrpng"
 
 	"github.com/klahr/zonventure/internal/graph"
 	"github.com/klahr/zonventure/internal/graph/match"
@@ -44,7 +44,7 @@ func (h *Handlers) AnswerQR(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusNotFound, "no such answer")
 		return
 	}
-	png, err := qrcode.Encode(value, qrcode.Medium, 600)
+	png, err := qrpng.Encode(value, 600)
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "qr encode failed", err)
 		return

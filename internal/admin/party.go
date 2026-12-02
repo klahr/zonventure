@@ -28,10 +28,10 @@ import (
 	"github.com/klahr/zonventure/internal/logx"
 	"github.com/klahr/zonventure/internal/payments"
 	"github.com/klahr/zonventure/internal/play"
+	"github.com/klahr/zonventure/internal/qrpng"
 	"github.com/klahr/zonventure/internal/results"
 	"github.com/klahr/zonventure/internal/tokenx"
 	"github.com/klahr/zonventure/internal/ws"
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 // Parties: a parent books one of an org's adventures for a children's
@@ -1651,7 +1651,7 @@ func (h *Handlers) HostPartyQR(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "lookup failed", err)
 		return
 	}
-	png, err := qrcode.Encode(target, qrcode.Medium, 360)
+	png, err := qrpng.Encode(target, 360)
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "qr encode failed", err)
 		return

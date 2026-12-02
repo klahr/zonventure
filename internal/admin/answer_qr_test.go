@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/skip2/go-qrcode"
+	"github.com/klahr/zonventure/internal/qrpng"
 
 	"github.com/klahr/zonventure/internal/graph"
 	"github.com/klahr/zonventure/internal/graph/match"
@@ -32,7 +32,7 @@ func TestAcceptsExactly(t *testing.T) {
 
 func TestAnswerQRSheet(t *testing.T) {
 	t.Parallel()
-	png, err := qrcode.Encode("LANTERN", qrcode.Medium, 600)
+	png, err := qrpng.Encode("LANTERN", 600)
 	if err != nil {
 		t.Fatal(err)
 	}

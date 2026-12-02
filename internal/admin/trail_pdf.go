@@ -17,8 +17,8 @@ import (
 	"github.com/klahr/zonventure/internal/httpx"
 	"github.com/klahr/zonventure/internal/logx"
 	"github.com/klahr/zonventure/internal/orgslug"
+	"github.com/klahr/zonventure/internal/qrpng"
 	"github.com/klahr/zonventure/internal/trail"
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 // A quiz trail on paper: the cards to put out — two to an A4 sheet, each a
@@ -295,7 +295,7 @@ func writeTrailCardsPDF(w io.Writer, p trailPrint) error {
 	const pageW, pageH, margin = 210.0, 297.0, 18.0
 
 	if p.PlayerURL != "" {
-		png, err := qrcode.Encode(p.PlayerURL, qrcode.Medium, 600)
+		png, err := qrpng.Encode(p.PlayerURL, 600)
 		if err != nil {
 			return err
 		}

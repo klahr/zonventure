@@ -21,10 +21,10 @@ import (
 	"github.com/klahr/zonventure/internal/imageutil"
 	"github.com/klahr/zonventure/internal/play"
 	"github.com/klahr/zonventure/internal/printmat"
+	"github.com/klahr/zonventure/internal/qrpng"
 	"github.com/klahr/zonventure/internal/sitename"
 	"github.com/klahr/zonventure/internal/storage"
 	"github.com/klahr/zonventure/internal/ws"
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 // maxTeamAvatarBytes caps uploads from the share page. Matches the
@@ -388,7 +388,7 @@ func (h *Handlers) TeamShareQR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := base + "/team/" + token
-	png, err := qrcode.Encode(target, qrcode.Medium, 360)
+	png, err := qrpng.Encode(target, 360)
 	if err != nil {
 		http.Error(w, "qr encode failed", http.StatusInternalServerError)
 		return
