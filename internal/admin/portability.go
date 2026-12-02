@@ -365,7 +365,7 @@ func (h *Handlers) ImportAdventure(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me, _ := auth.FromContext(r.Context())
-	advID, slug, title, err := importEnvelopeJSON(r.Context(), h.DB, manifestJSON, r.URL.Query().Get("slug"), me, assets, false, false)
+	advID, slug, title, err := importEnvelopeJSON(r.Context(), h.DB, manifestJSON, r.URL.Query().Get("slug"), me, assets, false)
 	if err != nil {
 		// Validation failures and missing-asset references read as
 		// "the client sent a bad archive" — 400 carries that. Any
@@ -410,7 +410,7 @@ func (h *Handlers) ImportAdventure(w http.ResponseWriter, r *http.Request) {
 // multipart handler maps that back to a 400, callers outside HTTP
 // land can ignore the status and treat any error as fatal.
 func ImportEnvelopeJSON(ctx context.Context, db *sql.DB, manifestJSON []byte, overrideSlug string, user auth.User) (advID int64, slug, title string, err error) {
-	return importEnvelopeJSON(ctx, db, manifestJSON, overrideSlug, user, nil, false, false)
+	return importEnvelopeJSON(ctx, db, manifestJSON, overrideSlug, user, nil, false)
 }
 
 // ExportAdventureEnvelopeJSON returns the manifest JSON for the
@@ -498,16 +498,10 @@ func splitImportZip(data []byte) (manifestJSON []byte, assets map[string][]byte,
 // ImportEnvelopeJSON wraps the assets-less call (MCP); the
 // multipart handler passes the zip-derived asset map.
 //
-// dryRun, when true, skips the final Commit so the deferred
-// Rollback wipes every insert. Used by ValidateEnvelopeJSON to
-// surface validation failures (slug uniqueness, bad language tag,
-// missing lane refs) without persisting the partial work — same
-// code path, just no commit.
-//
 // The adventure lands as a draft, its author the importing org (the
 // original author kept as credit), unless publish: moving a whole org
 // keeps its adventures as they were.
-func importEnvelopeJSON(ctx context.Context, db *sql.DB, manifestJSON []byte, overrideSlug string, user auth.User, assets map[string][]byte, dryRun, publish bool) (int64, string, string, error) {
+func importEnvelopeJSON(ctx context.Context, db *sql.DB, manifestJSON []byte, overrideSlug string, user auth.User, assets map[string][]byte, publish bool) (int64, string, string, error) {
 	dec := json.NewDecoder(bytes.NewReader(manifestJSON))
 	dec.DisallowUnknownFields()
 	var env exportEnvelope
@@ -581,13 +575,6 @@ func importEnvelopeJSON(ctx context.Context, db *sql.DB, manifestJSON []byte, ov
 	}
 	if err := importLook(ctx, tx, advID, env.Adventure, mediaIDs); err != nil {
 		return 0, "", "", err
-	}
-	if dryRun {
-		// Deferred Rollback wipes the tx; ids/slug/title returned
-		// here describe what WOULD have landed and are useful to
-		// the caller for logging. Validate callers that don't care
-		// about the values just discard them.
-		return advID, slug, env.Adventure.Title, nil
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, "", "", fmt.Errorf("commit: %w", err)

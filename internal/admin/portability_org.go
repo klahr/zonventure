@@ -1205,7 +1205,7 @@ func ImportOrgBundle(ctx context.Context, db *sql.DB, data []byte) (OrgImportSum
 // the user's OrgID, so we synthesise an org_admin pinned to the
 // destination org.
 func importAdventureForOrg(ctx context.Context, db *sql.DB, manifest []byte, assets map[string][]byte, user auth.User) (int64, string, string, error) {
-	return importEnvelopeJSON(ctx, db, manifest, "", user, assets, false, true)
+	return importEnvelopeJSON(ctx, db, manifest, "", user, assets, true)
 }
 
 // buildUserLookup returns a username → user_id map for the freshly-
