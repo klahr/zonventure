@@ -176,11 +176,6 @@ func HTTPMiddleware(routeOf func(*http.Request) string) func(http.Handler) http.
 	}
 }
 
-// StatusString is a tiny helper for callers that already have a
-// numeric status and want the bucketed label, exposed so the WS upgrade
-// path can record without re-deriving.
-func StatusString(status int) string { return statusClass(status) }
-
 // ServeAddr starts a separate HTTP listener on addr serving GET
 // /metrics. Returns immediately; the listener runs until ctx is
 // cancelled. The listener exposes nothing else, so a misconfigured
