@@ -25,16 +25,32 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/srwiley/oksvg"
+	// Fyne's maintained fork of srwiley/oksvg (tagged releases, parser
+	// fixes); upstream went dormant in 2022. rasterx is still the
+	// original — it only fills already-parsed geometry, never sees
+	// the uploaded bytes.
+	"github.com/fyne-io/oksvg"
 	"github.com/srwiley/rasterx"
 )
+
+// ErrSVGRender is returned when the SVG parser or rasteriser panics
+// on hostile or malformed input. The input is user-supplied, so a
+// parser bug must turn into a rejected upload rather than a crashed
+// request goroutine (or, on paths without an HTTP recover, the
+// process).
+var ErrSVGRender = errors.New("svg could not be rendered")
 
 // RasterizeSVG parses an SVG document and renders it onto a square
 // dim × dim RGBA bitmap, returning the PNG-encoded result and
 // "image/png". The bitmap preserves the source's aspect ratio
 // (letterboxed transparently on the shorter axis); SVGs without a
 // viewBox or intrinsic dimensions render edge-to-edge.
-func RasterizeSVG(data []byte, dim int) ([]byte, string, error) {
+func RasterizeSVG(data []byte, dim int) (out []byte, mime string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, mime, err = nil, "", ErrSVGRender
+		}
+	}()
 	if dim <= 0 {
 		return nil, "", errors.New("dim must be > 0")
 	}
