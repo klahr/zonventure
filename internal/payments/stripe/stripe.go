@@ -63,12 +63,6 @@ func New(secretKey, webhookSecret string) *Provider {
 	}
 }
 
-// IsTestKey reports whether key is a Stripe test-mode secret or
-// restricted key.
-func IsTestKey(key string) bool {
-	return strings.HasPrefix(key, "sk_test_") || strings.HasPrefix(key, "rk_test_")
-}
-
 // Name identifies this impl in logs / metrics.
 func (p *Provider) Name() string { return "stripe" }
 

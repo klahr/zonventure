@@ -27,6 +27,7 @@ import (
 	"github.com/klahr/zonventure/internal/logx"
 	"github.com/klahr/zonventure/internal/mailer"
 	"github.com/klahr/zonventure/internal/metrics"
+	"github.com/klahr/zonventure/internal/payments"
 	"github.com/klahr/zonventure/internal/retention"
 	"github.com/klahr/zonventure/internal/scheduler"
 	"github.com/klahr/zonventure/internal/server"
@@ -333,18 +334,9 @@ func main() {
 	if !oidcClient.Configured() && (oidcCfg.Issuer != "" || oidcCfg.ClientID != "") {
 		logx.Warn("auth.oidc.disabled", "msg", "ZV_OIDC_* settings are present but ZV_OIDC_ENABLED is not set to 1: SSO stays off")
 	}
-	switch p := strings.ToLower(strings.TrimSpace(os.Getenv("ZV_PAYMENTS_PROVIDER"))); p {
-	case "", "stripe":
-		if os.Getenv("ZV_STRIPE_SECRET_KEY") == "" || os.Getenv("ZV_STRIPE_WEBHOOK_SECRET") == "" {
-			logx.Warn("payments.not_configured", "msg", "ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET are not both set: tickets and paid event passes can't be sold, only free and invoice flows work")
-		}
-	case "simulated":
-		if env := strings.ToLower(strings.TrimSpace(os.Getenv("ZV_ENV"))); env != "dev" && env != "development" {
-			logx.Error("payments.config", "err", "ZV_PAYMENTS_PROVIDER=simulated requires ZV_ENV=dev (refusing to wire fake payments outside a dev environment)")
-			os.Exit(1)
-		}
-	default:
-		logx.Error("payments.config", "err", fmt.Sprintf("unknown ZV_PAYMENTS_PROVIDER %q (valid: stripe, simulated)", p))
+	if err := payments.ValidateProvider(os.Getenv("ZV_PAYMENTS_PROVIDER"), settings.IsDevEnv(),
+		os.Getenv("ZV_STRIPE_SECRET_KEY"), os.Getenv("ZV_STRIPE_WEBHOOK_SECRET")); err != nil {
+		logx.Error("payments.config", "err", err.Error())
 		os.Exit(1)
 	}
 	// Pay the one-shot decoy-hash construction cost before traffic

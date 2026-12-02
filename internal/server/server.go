@@ -344,19 +344,14 @@ func New(cfg Config) http.Handler {
 		paymentProvider payments.Provider
 		simulatedProv   *simulatedprovider.Provider
 	)
+	// The policy (unknown name, simulated or a Stripe test key outside
+	// dev) lives in payments.ValidateProvider; cmd/server already ran
+	// it and exited cleanly, this repeat only guards other embedders.
+	if err := payments.ValidateProvider(cfg.PaymentsProvider, settings.IsDev(cfg.Env), cfg.StripeSecretKey, cfg.StripeWebhookSecret); err != nil {
+		panic(err.Error())
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.PaymentsProvider)) {
 	case "simulated":
-		// Refuse to wire fake payments anywhere that isn't explicitly
-		// a dev environment. The simulated provider auto-confirms
-		// every checkout without taking a real charge, so an operator
-		// flipping ZV_PAYMENTS_PROVIDER=simulated in prod would hand
-		// out free fulfilment on every buy. ZV_ENV is the operator-
-		// visible knob — anything other than "dev"/"development"
-		// (including unset) trips the panic.
-		env := strings.ToLower(strings.TrimSpace(cfg.Env))
-		if env != "dev" && env != "development" {
-			panic("ZV_PAYMENTS_PROVIDER=simulated requires ZV_ENV=dev (refusing to wire fake payments outside a dev environment)")
-		}
 		// Auto-confirm posts the synthetic event back to the
 		// public webhook endpoint on the same origin so the
 		// existing dedupe + handler path runs end-to-end.
@@ -366,12 +361,8 @@ func New(cfg Config) http.Handler {
 		}
 		simulatedProv = simulatedprovider.New(base + "/api/webhooks/stripe")
 		paymentProvider = simulatedProv
-	case "stripe", "":
+	default: // "stripe" or "": ValidateProvider rejected anything else.
 		if p := stripeprovider.New(cfg.StripeSecretKey, cfg.StripeWebhookSecret); p != nil {
-			env := strings.ToLower(strings.TrimSpace(cfg.Env))
-			if stripeprovider.IsTestKey(cfg.StripeSecretKey) && env != "dev" && env != "development" {
-				panic("ZV_STRIPE_SECRET_KEY is a Stripe test-mode key but ZV_ENV is not dev (refusing to take test-mode payments outside a dev environment)")
-			}
 			if !strings.HasPrefix(cfg.StripeSecretKey, "sk_") && !strings.HasPrefix(cfg.StripeSecretKey, "rk_") {
 				logx.Warn("payments.stripe.key", "msg", "ZV_STRIPE_SECRET_KEY does not look like a secret key (sk_… or rk_…): checkouts will fail at Stripe")
 			}
@@ -380,12 +371,9 @@ func New(cfg Config) http.Handler {
 		} else if cfg.StripeSecretKey != "" || cfg.StripeWebhookSecret != "" || cfg.PaymentsProvider != "" {
 			logx.Warn("payments.stripe.incomplete", "msg", "Stripe needs both ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET; with one missing, paid checkout stays unavailable",
 				"secret_key_set", cfg.StripeSecretKey != "", "webhook_secret_set", cfg.StripeWebhookSecret != "")
+		} else {
+			logx.Warn("payments.not_configured", "msg", "ZV_STRIPE_SECRET_KEY and ZV_STRIPE_WEBHOOK_SECRET are not set: tickets and paid event passes can't be sold, only free and invoice flows work")
 		}
-	default:
-		// Unknown name — fail loud rather than silently falling
-		// through to "payments disabled" and confusing the
-		// operator about why their checkout flow doesn't work.
-		panic("unknown ZV_PAYMENTS_PROVIDER: " + cfg.PaymentsProvider + " (valid: stripe, simulated)")
 	}
 	// MailOutbox is the durable retry layer for transactional sends
 	// where a paid user must not be stranded by an SMTP blip

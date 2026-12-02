@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -572,8 +571,7 @@ func (h *Handlers) checkDomain(ctx context.Context, orgID int64) {
 // devDomain is a *.localhost name on a development instance: taken as
 // pointing here, so the whole flow can be tried without real DNS.
 func devDomain(host string) bool {
-	env := strings.ToLower(os.Getenv("ZV_ENV"))
-	return (env == "dev" || env == "development") && strings.HasSuffix(host, ".localhost")
+	return settings.IsDevEnv() && strings.HasSuffix(host, ".localhost")
 }
 
 type devResolver struct{ host, value string }
