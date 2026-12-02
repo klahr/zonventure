@@ -1,11 +1,11 @@
-import { useContext, useRef, useState } from "react";
-import { ApiError, adventures, play } from "@zonventure/api";
+import { useRef } from "react";
+import { play } from "@zonventure/api";
 import { MAX_PRINT_MATERIALS, type Delivery, type Graph, type PrintMaterial } from "@zonventure/graph";
 import { FileText, Plus, Trash2 } from "lucide-react";
 import { useT } from "../i18n.tsx";
 import { ConceptIcon, RESOURCE } from "./dz/concepts.tsx";
 import { Button, ICON } from "./dz/ui.tsx";
-import { AdventureSlug } from "./MediaEditor.tsx";
+import { OneFileInput, useMediaUpload } from "./MediaEditor.tsx";
 import { languageName, translationLanguages } from "./Translate.tsx";
 
 /**
@@ -91,25 +91,12 @@ export function PrintMaterials({ graph, main, onChange }: { graph: Graph; main: 
 /** One language's PDF of a print material: open it, replace it, remove it. */
 function PrintFile({ lang, id, required, onChange }: { lang: string; id: number | undefined; required: boolean; onChange: (id: number | undefined) => void }) {
   const t = useT();
-  const slug = useContext(AdventureSlug);
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, uploadOne, ready } = useMediaUpload({ accept: ["pdf"], wrongKind: t.t("That isn't a PDF.") });
 
-  const pick = async (file: File | undefined) => {
-    if (input.current) input.current.value = "";
-    if (!file) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await adventures.uploadMedia(slug, file);
-      if (r.kind !== "pdf") setError(t.t("That isn't a PDF."));
-      else onChange(r.id);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : t.t("Could not reach the server. Check your connection."));
-    } finally {
-      setBusy(false);
-    }
+  const pick = async (file: File) => {
+    const id = await uploadOne(file);
+    if (id) onChange(id);
   };
 
   return (
@@ -122,8 +109,8 @@ function PrintFile({ lang, id, required, onChange }: { lang: string; id: number 
       ) : (
         <span className={required ? "field__error" : "field__hint"}>{required ? t.t("Missing: needed to post it") : t.t("No PDF")}</span>
       )}
-      <input ref={input} type="file" accept="application/pdf" hidden onChange={(e) => void pick(e.target.files?.[0])} />
-      <Button variant="link" disabled={busy || !slug} onClick={() => input.current?.click()}>
+      <OneFileInput ref={input} accept="application/pdf" onFile={(f) => void pick(f)} />
+      <Button variant="link" disabled={busy || !ready} onClick={() => input.current?.click()}>
         {busy ? t.t("Uploading…") : id ? t.t("Replace") : t.t("Upload PDF")}
       </Button>
       {id && <Button variant="link" onClick={() => onChange(undefined)}>{t.t("Remove")}</Button>}

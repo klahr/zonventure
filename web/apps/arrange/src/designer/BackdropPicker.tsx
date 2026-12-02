@@ -1,11 +1,11 @@
-import { useContext, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { adventures, type play } from "@zonventure/api";
+import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import type { play } from "@zonventure/api";
 import { BACKDROP_KINDS, BACKDROP_LIMITS, FULL_STRENGTH, backdropPalette, brandVars, isHex } from "@zonventure/play-ui";
 import { ImagePlus, X } from "lucide-react";
 import { useT } from "../i18n.tsx";
 import { BACKDROP_PRESETS, presetOf, tidy, type BackdropEdit } from "./backdrops.ts";
 import { Button, ICON } from "./dz/ui.tsx";
-import { AdventureSlug, downscale } from "./MediaEditor.tsx";
+import { OneFileInput, useMediaUpload } from "./MediaEditor.tsx";
 
 /**
  * The background designer: pick a preset, then adjust it — colours,
@@ -21,23 +21,14 @@ export function BackdropPicker({ brand, onChange, media = true }: { brand: play.
   const preset = BACKDROP_PRESETS.find((p) => p.id === base);
   const caps = bd ? BACKDROP_KINDS[bd.kind] : null;
   const picture = bd?.kind === "picture";
-  const slug = useContext(AdventureSlug);
   const file = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const { busy: uploading, error: uploadError, uploadOne, ready } = useMediaUpload({ maxDim: 2000, accept: ["image"], wrongKind: t.t("That isn't a picture.") });
   // A picture keeps the strength, blur and switches it had when replaced.
   const usePicture = async (f: File) => {
-    setUploading(true);
-    setUploadError(null);
-    try {
-      const r = await adventures.uploadMedia(slug, await downscale(f, 2000));
-      setBase(null);
-      apply(picture && bd ? { ...bd, media: r.id } : { kind: "picture", media: r.id, opacity: 1, scale: 100, fixed: true });
-    } catch (e) {
-      setUploadError(e instanceof Error ? e.message : t.t("Could not upload the picture."));
-    } finally {
-      setUploading(false);
-    }
+    const id = await uploadOne(f);
+    if (!id) return;
+    setBase(null);
+    apply(picture && bd ? { ...bd, media: id } : { kind: "picture", media: id, opacity: 1, scale: 100, fixed: true });
   };
   const horizon = bd?.kind === "horizon";
 
@@ -73,7 +64,7 @@ export function BackdropPicker({ brand, onChange, media = true }: { brand: play.
             role="radio"
             aria-checked={picture}
             className={"look__pattern" + (picture ? " is-on" : "")}
-            disabled={!slug || uploading}
+            disabled={!ready || uploading}
             onClick={() => file.current?.click()}
           >
             {picture ? <span className="look__thumb" style={thumb(bd)} /> : <span className="look__thumb look__thumb--add"><ImagePlus size={ICON.md} aria-hidden /></span>}
@@ -88,17 +79,7 @@ export function BackdropPicker({ brand, onChange, media = true }: { brand: play.
         ))}
       </div>
 
-      <input
-        ref={file}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) void usePicture(f);
-        }}
-      />
+      <OneFileInput ref={file} accept="image/*" onFile={(f) => void usePicture(f)} />
       {uploadError && <div className="alert alert--danger">{uploadError}</div>}
       {bd && caps && (
         <>

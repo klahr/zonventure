@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useRef, useState, type Ref } from "react";
 import { ApiError, adventures, play } from "@zonventure/api";
 import type { Media } from "@zonventure/graph";
 import { useT } from "../i18n.tsx";
@@ -115,26 +115,41 @@ export function MediaEditor({
   );
 }
 
+type MediaUpload = adventures.MediaUpload;
+export type MediaKind = MediaUpload["kind"];
+
+export interface MediaUploadOptions {
+  /** The longest side a picture is shrunk to before upload. */
+  maxDim?: number;
+  /** What the server may store it as; anything else is refused with `wrongKind`. */
+  accept?: MediaKind[];
+  /** The message for a file of another kind. */
+  wrongKind?: string;
+}
+
 /**
- * Uploads picked files to the adventure being edited, one at a time. It
- * resolves with what was stored, even when a later file failed; the
- * failure is in `error`.
+ * Uploads picked files to the adventure being edited, one at a time.
+ * `upload` resolves with what was stored, even when a later file failed;
+ * `uploadOne` with the stored file's id, or undefined. A failure is in
+ * `error`. By default it takes pictures, sounds and video: a PDF is a
+ * print material's, never a step's.
  */
-export function useMediaUpload() {
+export function useMediaUpload({ maxDim, accept = ["image", "audio", "video"], wrongKind }: MediaUploadOptions = {}) {
   const t = useT();
   const slug = useContext(AdventureSlug);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const upload = async (files: FileList | File[] | null): Promise<Media[]> => {
-    const added: Media[] = [];
-    if (!files?.length) return added;
+
+  const run = async (files: File[]): Promise<MediaUpload[]> => {
+    const added: MediaUpload[] = [];
+    if (!files.length) return added;
     setBusy(true);
     setError(null);
     let name = "";
     try {
-      for (const f of Array.from(files)) {
+      for (const f of files) {
         name = f.name;
-        const file = await downscale(f);
+        const file = await downscale(f, maxDim);
         // Only a browser that decodes HEIC (Safari) can turn it into a JPEG;
         // the server cannot read it.
         if (/^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
@@ -142,12 +157,11 @@ export function useMediaUpload() {
           continue;
         }
         const r = await adventures.uploadMedia(slug, file);
-        // A PDF is a print material's, never a step's.
-        if (r.kind === "pdf") {
-          setError(t.t("Pick a picture, sound or video."));
+        if (!accept.includes(r.kind)) {
+          setError(wrongKind ?? t.t("Pick a picture, sound or video."));
           continue;
         }
-        if (!added.some((m) => m.id === r.id)) added.push({ id: r.id, kind: r.kind });
+        if (!added.some((m) => m.id === r.id)) added.push(r);
       }
     } catch (e) {
       const mb = e instanceof ApiError && e.code === "media_too_large" ? (e.body as { max_mb?: number } | undefined)?.max_mb : undefined;
@@ -161,7 +175,33 @@ export function useMediaUpload() {
     }
     return added;
   };
-  return { busy, error, upload, ready: !!slug };
+
+  const upload = async (files: FileList | File[] | null): Promise<Media[]> =>
+    (await run(Array.from(files ?? []))).flatMap((r) => (r.kind === "pdf" ? [] : [{ id: r.id, kind: r.kind }]));
+  const uploadOne = async (file: File): Promise<number | undefined> => (await run([file]))[0]?.id;
+
+  return { busy, error, upload, uploadOne, ready: !!slug };
+}
+
+/**
+ * A hidden file input for one file at a time: a button elsewhere clicks
+ * it through `ref`. It is cleared after each pick, so the same file can
+ * be picked again.
+ */
+export function OneFileInput({ ref, accept, onFile }: { ref: Ref<HTMLInputElement>; accept: string; onFile: (f: File) => void }) {
+  return (
+    <input
+      ref={ref}
+      type="file"
+      accept={accept}
+      hidden
+      onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) onFile(f);
+      }}
+    />
+  );
 }
 
 // What the server decodes. Anything else (an iPhone's HEIC) is re-encoded

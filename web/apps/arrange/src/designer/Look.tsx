@@ -5,9 +5,9 @@ import { X } from "lucide-react";
 import { BackdropPicker, Check, ColourList, Slider } from "./BackdropPicker.tsx";
 import { CoverPicker } from "./CoverPicker.tsx";
 import { demoAnswer } from "./blocks/Animation.tsx";
-import { AdventureSlug } from "./MediaEditor.tsx";
-import { adventures, play as playApi } from "@zonventure/api";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { OneFileInput, useMediaUpload } from "./MediaEditor.tsx";
+import { play as playApi } from "@zonventure/api";
+import { useRef, type ReactNode } from "react";
 import { Button, ICON } from "./dz/ui.tsx";
 
 /** What each typeface is for, in the author's words. */
@@ -334,10 +334,8 @@ function Celebration({ brand, setStyle, media }: { brand: play.Brand; setStyle: 
 /** A sound of the adventure's own: upload one, listen to it, take it away. */
 function SoundPick({ label, id, onPick }: { label: string; id: number | undefined; onPick: (id: number | undefined) => void }) {
   const t = useT();
-  const slug = useContext(AdventureSlug);
   const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, uploadOne, ready } = useMediaUpload({ accept: ["audio"], wrongKind: t.t("That file is not a sound.") });
   return (
     <div className="field">
       <span className="field__label">{label}</span>
@@ -345,35 +343,18 @@ function SoundPick({ label, id, onPick }: { label: string; id: number | undefine
         {id ? (
           <>
             <Button size="sm" onClick={() => void new Audio(playApi.mediaURL(id)).play().catch(() => {})}>▶ {t.t("Listen")}</Button>
-            <Button size="sm" disabled={busy || !slug} onClick={() => input.current?.click()}>{t.t("Replace")}</Button>
+            <Button size="sm" disabled={busy || !ready} onClick={() => input.current?.click()}>{t.t("Replace")}</Button>
             <Button variant="ghost" size="icon" className="danger" aria-label={t.t("No sound")} onClick={() => onPick(undefined)}>
               <X size={ICON.sm} />
             </Button>
           </>
         ) : (
-          <Button size="sm" disabled={busy || !slug} onClick={() => input.current?.click()}>
+          <Button size="sm" disabled={busy || !ready} onClick={() => input.current?.click()}>
             {busy ? t.t("Uploading…") : t.t("Choose a sound")}
           </Button>
         )}
       </div>
-      <input
-        ref={input}
-        type="file"
-        accept="audio/*"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (!f) return;
-          setBusy(true);
-          setError(null);
-          adventures
-            .uploadMedia(slug, f)
-            .then((r) => (r.kind === "audio" ? onPick(r.id) : setError(t.t("That file is not a sound."))))
-            .catch((err: unknown) => setError(err instanceof Error ? err.message : t.t("Could not upload the sound.")))
-            .finally(() => setBusy(false));
-        }}
-      />
+      <OneFileInput ref={input} accept="audio/*" onFile={(f) => void uploadOne(f).then((id) => id && onPick(id))} />
       {error && <span className="field__hint zone-here__warn">{error}</span>}
     </div>
   );
