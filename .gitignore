@@ -27,3 +27,6 @@ node_modules/
 web/*/dist/
 /internal/server/web/dist/*
 !/internal/server/web/dist/index.html
+
+# Editor / atomic-write temp files.
+*.tmp
