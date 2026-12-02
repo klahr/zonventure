@@ -225,13 +225,3 @@ func ClaimSeat(ctx context.Context, tx *sql.Tx, slotID int64, p settings.Pricing
 	}
 	return ChargePhone(ctx, tx, slotID, p)
 }
-
-// CanStart reports whether orgID's balance could pay for n more teams
-// now: the check before a live event starts and before a team joins.
-func CanStart(ctx context.Context, q Querier, orgID int64, n int64, p settings.Pricing) (bool, error) {
-	a, err := Load(ctx, q, orgID, p)
-	if err != nil {
-		return false, err
-	}
-	return a.BalanceCents-n*p.TeamCents >= a.FloorCents, nil
-}

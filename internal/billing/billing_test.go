@@ -191,10 +191,6 @@ func TestMonthlyCredit(t *testing.T) {
 	if a := f.account(); a.FloorCents != 0 || !a.Overdue {
 		t.Errorf("overdue: %+v", a)
 	}
-	ok, err := CanStart(context.Background(), f.db, f.orgID, 1, prices)
-	if err != nil || ok {
-		t.Errorf("overdue can start: %v %v", ok, err)
-	}
 }
 
 func TestHostedTeamChargedPerGame(t *testing.T) {
