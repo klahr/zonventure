@@ -241,6 +241,9 @@ func renderStoreEventPage(w http.ResponseWriter, r *http.Request, db *sql.DB, pu
 		kindKey, kind = "home", s.StoreKindHome
 		s.StoreEventMetaFormatValue = s.StoreEventMetaFormatHome
 	}
+	// The button's copy names the price ({{PRICE_DISPLAY}}); fill it
+	// here, as the substitution below is a single pass.
+	s.StoreEventBuyCTA = strings.ReplaceAll(s.StoreEventBuyCTA, "{{PRICE_DISPLAY}}", html.EscapeString(priceDisplay))
 	subs := topbarSubs(s, lang)
 	subs = append(subs, storeSubs(s)...)
 
@@ -341,10 +344,7 @@ func renderStoreEventPage(w http.ResponseWriter, r *http.Request, db *sql.DB, pu
 		) + orgFontBlock(brandFont)},
 	)
 
-	out := string(body)
-	for _, sub := range subs {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
+	out := applySubs(body, subs)
 	// Final pass: the locale strings carry inline {n} / {team_label}
 	// placeholders for the team-size feature line, FAQ answer, and
 	// hero price suffix. Run them after the main {{KEY}} pass so a
@@ -353,13 +353,10 @@ func renderStoreEventPage(w http.ResponseWriter, r *http.Request, db *sql.DB, pu
 	out = strings.ReplaceAll(out, "{n}", teamSizeStr)
 	out = strings.ReplaceAll(out, "{team_label}", teamLabel)
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
 	// Short cache: the price / blurb are mutable in the arrange UI.
 	// 60 seconds is plenty for crawler bursts without staleness
 	// becoming a customer-visible problem.
-	w.Header().Set("Cache-Control", "public, max-age=60")
-	_, _ = w.Write([]byte(out))
+	writeHTML(w, http.StatusOK, "public, max-age=60", []byte(out))
 }
 
 // coord is a coordinate for the page's map, or "" when there is none.

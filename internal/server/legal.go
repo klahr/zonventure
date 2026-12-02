@@ -431,8 +431,9 @@ func writeLegalPage(w http.ResponseWriter, name string, cfg LegalConfig) {
 		return
 	}
 	d := cfg.defaulted()
-	out := string(body)
-	for _, sub := range [][2]string{
+	// keptFor fills {{DAYS}} into its own value, so the single pass
+	// below never needs to.
+	out := applySubs(body, [][2]string{
 		{"{{COMPANY_NAME}}", d.CompanyName},
 		{"{{CONTACT_EMAIL}}", d.ContactEmail},
 		{"{{DPO_EMAIL}}", d.DPOEmail},
@@ -449,12 +450,7 @@ func writeLegalPage(w http.ResponseWriter, name string, cfg LegalConfig) {
 		{"{{EMAIL_PROVIDER}}", d.EmailProvider},
 		{"{{MAP_PROVIDER}}", html.EscapeString(d.MapProvider)},
 		{"{{COMPANY_IDENTITY}}", legalIdentityHTML(d)},
-	} {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	for _, sub := range topbarSubs(landingLocales["en"], "en") {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
+	}, topbarSubs(landingLocales["en"], "en"))
 	// Once an operator confirms their lawyer has signed off on the
 	// template (Reviewed, Settings → Legal), the yellow "draft template" notes
 	// are stripped so paying customers don't see internal guidance.

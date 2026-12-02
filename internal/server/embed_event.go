@@ -156,13 +156,6 @@ func renderEmbedEvent(w http.ResponseWriter, r *http.Request, db *sql.DB, public
 		{"{{SEE_MORE}}", html.EscapeString(s.EmbedSeeMore)},
 		{"{{ORG_BRAND_OVERRIDES}}", orgBrandStyleBlock(accent.String, accent2.String, bg.String, ink.String) + orgFontBlock(brandFont)},
 	}
-	out := string(body)
-	for _, sub := range subs {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
 	// Short cache, as the ticket page's: the price and listing change.
-	w.Header().Set("Cache-Control", "public, max-age=60")
-	_, _ = w.Write([]byte(out))
+	writeHTML(w, http.StatusOK, "public, max-age=60", []byte(applySubs(body, subs)))
 }

@@ -744,15 +744,8 @@ func renderOrgPage(w http.ResponseWriter, r *http.Request, org orgProfile) {
 	}
 	lang := resolveLang(w, r)
 	s := landingLocales[lang]
-	out := string(body)
-	for _, sub := range topbarSubs(s, lang) {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	for _, sub := range storeSubs(s) {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	apiBase := "/api/o/" + org.Slug + "/store"
 	orgSubs := [][2]string{
+		{"{{STORE_API_BASE}}", "/api/o/" + org.Slug + "/store"},
 		{"{{STORE_SCOPE}}", "org"},
 		{"{{ORG_NAME}}", html.EscapeString(org.Name)},
 		{"{{ORG_TAGLINE}}", html.EscapeString(strings.TrimSpace(org.Tagline.String))},
@@ -769,14 +762,38 @@ func renderOrgPage(w http.ResponseWriter, r *http.Request, org orgProfile) {
 		{"{{ORG_REQUESTS_OPEN}}", boolAttr(org.RequestsOpen)},
 		{"{{ORG_REQUEST_PATH}}", "/o/" + org.Slug + "/request"},
 	}
-	for _, sub := range orgSubs {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
+	out := applySubs(body, topbarSubs(s, lang), storeSubs(s), orgSubs)
+	writeHTML(w, http.StatusOK, "no-store", []byte(out))
+}
+
+// applySubs fills tmpl's {{KEY}} placeholders from groups in a single
+// pass (strings.NewReplacer), so a value spliced in — an org name, a
+// translator's string — is never itself expanded by a later key. Where
+// a key appears twice, the first group to name it wins. A value that
+// is meant to carry a placeholder must be filled before it gets here.
+func applySubs(tmpl []byte, groups ...[][2]string) string {
+	n := 0
+	for _, g := range groups {
+		n += len(g)
 	}
-	out = strings.ReplaceAll(out, "{{STORE_API_BASE}}", apiBase)
+	pairs := make([]string, 0, 2*n)
+	for _, g := range groups {
+		for _, sub := range g {
+			pairs = append(pairs, sub[0], sub[1])
+		}
+	}
+	return strings.NewReplacer(pairs...).Replace(string(tmpl))
+}
+
+// writeHTML writes a rendered page: HTML, varying on the language
+// cookie and Accept-Language so a cache never serves one locale's copy
+// to another, with cacheControl and status.
+func writeHTML(w http.ResponseWriter, status int, cacheControl string, body []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(out))
+	w.Header().Set("Cache-Control", cacheControl)
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 // redeemSubs are redeem.html's text substitutions. Labels go in as
@@ -835,22 +852,12 @@ func renderRedeemPage(w http.ResponseWriter, r *http.Request, orgSlug, orgName s
 	if orgName != "" {
 		s.RedeemIntro = strings.ReplaceAll(s.RedeemIntro, "{{SITE_NAME}}", html.EscapeString(orgName))
 	}
-	out := string(body)
-	for _, sub := range topbarSubs(s, lang) {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	for _, sub := range redeemSubs(s) {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
 	apiBase := "/api/redeem"
 	if orgSlug != "" {
 		apiBase = "/api/o/" + orgSlug + "/redeem"
 	}
-	out = strings.ReplaceAll(out, "{{REDEEM_API_BASE}}", apiBase)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(out))
+	out := applySubs(body, topbarSubs(s, lang), redeemSubs(s), [][2]string{{"{{REDEEM_API_BASE}}", apiBase}})
+	writeHTML(w, http.StatusOK, "no-store", []byte(out))
 }
 
 // render404 serves the locale-aware 404 page. Kept minimal (no
@@ -882,15 +889,7 @@ func renderErrorPage(w http.ResponseWriter, r *http.Request, status int, title, 
 		{"{{NOT_FOUND_CTA_HOME}}", s.NotFoundCTAHome},
 		{"{{NOT_FOUND_CTA_MANUAL}}", s.NotFoundCTAManual},
 	}
-	out := string(page)
-	for _, sub := range subs {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(out))
+	writeHTML(w, status, "no-store", []byte(applySubs(page, subs)))
 }
 
 // lookupFailed answers a request whose session or player cookie can't
@@ -931,24 +930,13 @@ func renderTopbarPage(w http.ResponseWriter, r *http.Request, name string) {
 		if err != nil {
 			return nil
 		}
-		s := landingLocales[lang]
-		txt := string(body)
-		for _, sub := range topbarSubs(s, lang) {
-			txt = strings.ReplaceAll(txt, sub[0], sub[1])
-		}
-		for _, sub := range pricingSubs() {
-			txt = strings.ReplaceAll(txt, sub[0], sub[1])
-		}
-		return []byte(txt)
+		return []byte(applySubs(body, topbarSubs(landingLocales[lang], lang), pricingSubs()))
 	})
 	if out == nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(out)
+	writeHTML(w, http.StatusOK, "no-store", out)
 }
 
 // pricingSubs renders the price of a team ({{TEAM_PRICE}}, its
@@ -1027,12 +1015,7 @@ func renderLandingPage(w http.ResponseWriter, r *http.Request, publicURL, compan
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// Vary on Accept-Language + Cookie so caches don't serve the
-	// English version to a Swedish-cookie visitor.
-	w.Header().Set("Vary", "Cookie, Accept-Language")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(out)
+	writeHTML(w, http.StatusOK, "no-store", out)
 }
 
 // buildLandingBody is the actual substitution loop, factored out of
@@ -1046,7 +1029,6 @@ func buildLandingBody(lang, landingURL, companyName, homeOrg string) []byte {
 		return nil
 	}
 	s := landingLocales[lang]
-	out := string(body)
 	subs := topbarSubs(s, lang)
 	subs = append(subs,
 		// <head> meta — landing-specific, not part of the shared
@@ -1114,11 +1096,7 @@ func buildLandingBody(lang, landingURL, companyName, homeOrg string) []byte {
 		[2]string{"{{CTA_GET_STARTED}}", s.CTAGetStarted},
 		[2]string{"{{CTA_READ_MANUAL}}", s.CTAReadManual},
 	)
-	subs = append(subs, pricingSubs()...)
-	for _, sub := range subs {
-		out = strings.ReplaceAll(out, sub[0], sub[1])
-	}
-	return []byte(out)
+	return []byte(applySubs(body, subs, pricingSubs()))
 }
 
 func ariaCurrentIf(active bool) string {
