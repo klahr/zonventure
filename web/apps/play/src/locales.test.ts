@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Swedish is the primary market: every string the player can see — this
 // app's and @zonventure/play-ui's — needs an entry in sv.json.
-const roots = [new URL(".", import.meta.url).pathname, new URL("../../../packages/play-ui/src/", import.meta.url).pathname];
+const roots = [fileURLToPath(new URL(".", import.meta.url)), fileURLToPath(new URL("../../../packages/play-ui/src/", import.meta.url))];
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
