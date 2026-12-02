@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Download, Paperclip, Trash2 } from "lucide-react";
+import { fmtBytes, limitMB } from "@zonventure/ui";
 import { useT } from "../../i18n.tsx";
 import { Button, Card, fmtDateTime, fmtWhen, ICON, useDialogs, useToast } from "../../ui/index.ts";
 import * as api from "./api.ts";
@@ -10,16 +11,6 @@ type Info = Pick<EventInfo, "id" | "state" | "languages"> & { public_for_sale?: 
 
 /** What the server takes; it checks the bytes, this only steers the picker. */
 const ACCEPT = ".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.docx,.xlsx,.pptx,.odt,.ods,.odp";
-
-/** A file's size, in the reader's words: "340 kB", "2.4 MB". */
-function fmtSize(bytes: number, locale?: string): string {
-  const mb = bytes >= 1_000_000;
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: mb ? "megabyte" : "kilobyte",
-    maximumFractionDigits: mb && bytes < 10_000_000 ? 1 : 0,
-  }).format(Math.max(1, mb ? bytes / 1_000_000 : bytes / 1000));
-}
 
 /**
  * Files the players can download from the app before the start, and all
@@ -43,7 +34,7 @@ export function FilesCard({ event, files, maxFiles, maxSize, reload }: { event: 
     const ids: number[] = [];
     for (const f of picked.slice(0, room)) {
       if (f.size > maxSize) {
-        toast.err(t.t("{{name}} is too large. A file can be at most {{mb}} MB.", { name: f.name, mb: Math.floor(maxSize / (1 << 20)) }));
+        toast.err(t.t("{{name}} is too large. A file can be at most {{mb}} MB.", { name: f.name, mb: limitMB(maxSize) }));
         continue;
       }
       try {
@@ -125,7 +116,7 @@ export function FilesCard({ event, files, maxFiles, maxSize, reload }: { event: 
               </a>
               <Button variant="ghost" size="icon" aria-label={t.t("Delete file")} title={t.t("Delete file")} icon={<Trash2 size={ICON.sm} aria-hidden />} onClick={() => void remove(f)} />
               <div className="ev-msgs__meta cs-muted">
-                {fmtSize(f.size, t.current())} · <time dateTime={f.created_at} title={fmtDateTime(f.created_at, t.current())}>{fmtWhen(f.created_at, t.current())}</time>
+                {fmtBytes(f.size, t.current())} · <time dateTime={f.created_at} title={fmtDateTime(f.created_at, t.current())}>{fmtWhen(f.created_at, t.current())}</time>
                 {languages.length > 1 && (
                   <>
                     {" · "}
@@ -140,7 +131,7 @@ export function FilesCard({ event, files, maxFiles, maxSize, reload }: { event: 
           ))}
         </ul>
       )}
-      {canAdd && <p className="cs-sub">{t.t("PDF, pictures, text or Office documents: up to {{n}} files, {{mb}} MB each.", { n: maxFiles, mb: Math.floor(maxSize / (1 << 20)) })}</p>}
+      {canAdd && <p className="cs-sub">{t.t("PDF, pictures, text or Office documents: up to {{n}} files, {{mb}} MB each.", { n: maxFiles, mb: limitMB(maxSize) })}</p>}
       {event.public_for_sale && (
         <p className="cs-sub">{t.t("This event is sold in the store, so a new file reaches players once the listing is approved with it. Deleting a file takes it away at once.")}</p>
       )}

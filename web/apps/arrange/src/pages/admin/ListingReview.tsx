@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, Download, X } from "lucide-react";
+import { fmtBytes } from "@zonventure/ui";
 import { useSession } from "../../session.tsx";
 import { useT } from "../../i18n.tsx";
 import { href, navigate } from "../../router.ts";
@@ -239,7 +240,7 @@ function MediaItem({ m }: { m: ReviewMedia }) {
   const caption = (
     <figcaption>
       {m.where}
-      {m.size > 0 && <> · {formatSize(m.size)}</>}
+      {m.size > 0 && <> · {fmtBytes(m.size, t.current())}</>}
       {m.mime && <> · {m.mime}</>}
     </figcaption>
   );
@@ -265,12 +266,6 @@ function MediaItem({ m }: { m: ReviewMedia }) {
         </figure>
       );
   }
-}
-
-function formatSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} kB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** What a proposal changes, field by field: public now, and proposed. */
