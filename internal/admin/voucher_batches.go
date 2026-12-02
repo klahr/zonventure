@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/csv"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -279,9 +278,6 @@ func (h *Handlers) VoidVoucherBatch(w http.ResponseWriter, r *http.Request) {
 	h.writeVoucherOffer(w, r, eventID, orgID, teamSize)
 }
 
-// errVoucherClosed is a batch code that exists but can't start a team now.
-var errVoucherClosed = errors.New("voucher closed")
-
 // ActivateVoucherCode turns an unused batch code into a team, the code
 // becoming the team's voucher code, and charges it once. It returns the
 // team's page, or ok false when code is no unused batch code (a used one
@@ -335,20 +331,3 @@ func (h *Handlers) ActivateVoucherCode(ctx context.Context, code string) (teamUR
 	h.Hub.Publish(ws.EventTopic(eventID), "changed", nil)
 	return "/team/" + teamTok, true, false
 }
-
-// voucherUseDTO is what an organisation owes for used codes: not yet on
-// an invoice, and the invoices so far.
-type voucherUseDTO struct {
-	OrgID       int64  `json:"org_id"`
-	OrgName     string `json:"org_name,omitempty"`
-	Codes       int    `json:"codes"`
-	AmountCents int64  `json:"amount_cents"`
-	Currency    string `json:"currency"`
-	// Since is the oldest use not yet invoiced.
-	Since *time.Time `json:"since,omitempty"`
-}
-
-const voucherUnbilledSQL = `
-	SELECT b.org_id, o.name, COUNT(*), COALESCE(SUM(c.price_cents), 0), MIN(c.currency), MIN(c.activated_at)
-	FROM voucher_codes c JOIN voucher_batches b ON b.id = c.batch_id JOIN organizations o ON o.id = b.org_id
-	WHERE c.activated_at IS NOT NULL AND c.billed_at IS NULL AND c.price_cents > 0`
