@@ -134,21 +134,6 @@ func (o *Outbox) Run(ctx context.Context) {
 	}
 }
 
-// Start launches Outbox.Run in a goroutine and returns a done
-// channel that closes when the worker exits. Mirrors the shape of
-// webhooks.Start / scheduler.Start so cmd/server can wait on it
-// during graceful shutdown.
-func Start(ctx context.Context, db *sql.DB, m Mailer) <-chan struct{} {
-	done := make(chan struct{})
-	o := &Outbox{DB: db, Mailer: m}
-	go func() {
-		defer close(done)
-		defer logx.Guard("mail.outbox")
-		o.Run(ctx)
-	}()
-	return done
-}
-
 // claimedMail is one row reserved for delivery. attempts has already
 // been incremented by claim.
 type claimedMail struct {

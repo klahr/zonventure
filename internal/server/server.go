@@ -319,7 +319,10 @@ func New(cfg Config) http.Handler {
 	// rows enqueued by sendTicketTeamLink with exponential backoff;
 	// see internal/mailer/outbox.go for the contract.
 	mailOutbox := &mailer.Outbox{DB: cfg.DB, Mailer: mail}
-	go mailOutbox.Run(bgCtx)
+	go func() {
+		defer logx.Guard("mail.outbox")
+		mailOutbox.Run(bgCtx)
+	}()
 	adminH := &admin.Handlers{
 		DB: cfg.DB, Lib: cfg.Library, Hub: hub, Engine: playerH.Engine,
 		Mailer:         mail,
