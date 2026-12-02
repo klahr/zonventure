@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useT } from "../../i18n.tsx";
-import { Button, Card, ErrorBox, Pill } from "../../ui/index.ts";
+import { Button, Card, ErrorBox, Pill, errorText } from "../../ui/index.ts";
 import { verifyResults, type ResultsReport } from "./api.ts";
 
 /**
@@ -21,7 +21,7 @@ export function ResultsRecordCard({ eventId }: { eventId: number }) {
     try {
       setReport(await verifyResults(eventId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

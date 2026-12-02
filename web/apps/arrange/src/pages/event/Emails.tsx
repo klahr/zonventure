@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Eye, Mail, Send } from "lucide-react";
 import { emails } from "@zonventure/api";
 import { useT } from "../../i18n.tsx";
-import { Button, Card, Dialog, EmailPreview, Field, fmtDateTime, fmtWhen, ICON, MarkdownArea, useDialogs, useLoad, useToast } from "../../ui/index.ts";
+import { Button, Card, Dialog, EmailPreview, Field, errorText, fmtDateTime, fmtWhen, ICON, MarkdownArea, useDialogs, useLoad, useToast } from "../../ui/index.ts";
 import type { EventInfo, Team } from "./api.ts";
 import { languageName } from "../../languages.ts";
 
@@ -186,7 +186,7 @@ function EmailComposer({
       const r = await emails.emailTeams(event.id, { subject, body, translations, ...(everyone ? {} : { team_ids: [...chosen] }) });
       onSent(r.sent, r.skipped);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }

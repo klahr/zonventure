@@ -7,6 +7,7 @@ import { mapStyle, circleRing, collapseCredits, loadMapLibre, mapLocale } from "
 import { conceptColor } from "./dz/concepts.tsx";
 import { defaultCentre, locate } from "./zones.ts";
 import "./pointmap.css";
+import { errorText } from "../ui/load.ts";
 
 type Point = { lat: number; lng: number };
 
@@ -109,7 +110,7 @@ export function PointMap({ value, onChange, fallback, radius }: { value: Point |
       mapRef.current?.flyTo({ center: [p.lng, p.lat], zoom: Math.max(mapRef.current.getZoom(), 16) });
       setNote(p.accuracy > 50 ? { text: t.t("GPS is rough here (about {{m}} m). Wait a moment and try again.", { m: p.accuracy }), warn: true } : { text: t.t("Placed to within about {{m}} m.", { m: p.accuracy }) });
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), warn: true });
+      setNote({ text: errorText(e), warn: true });
     } finally {
       setFinding(false);
     }

@@ -5,6 +5,7 @@ import { useT } from "../i18n.tsx";
 import { Button, ICON } from "./dz/ui.tsx";
 import { locate, nearLastZone, zoneAt } from "./zones.ts";
 import { ZoneMap } from "./ZoneMap.tsx";
+import { errorText } from "../ui/load.ts";
 
 export function Field({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
   return (
@@ -123,7 +124,7 @@ export function ZoneSelect({ graph, label, value, onChange, empty, here: offered
           : { text: t.t("Pinned to within about {{m}} m.", { m: p.accuracy }) },
       );
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), warn: true });
+      setNote({ text: errorText(e), warn: true });
     } finally {
       setBusy(false);
     }

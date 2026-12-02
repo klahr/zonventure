@@ -3,6 +3,7 @@ import { Check, Monitor, Send, Smartphone } from "lucide-react";
 import type { emails } from "@zonventure/api";
 import { useT } from "../i18n.tsx";
 import "./emailPreview.css";
+import { errorText } from "./load.ts";
 
 /**
  * An email as its reader will see it: the subject as an inbox shows it,
@@ -33,7 +34,7 @@ export function EmailPreview({
       setTest({ state: "sent", note: t.t("Sent to {{to}}", { to: r.to }) });
       setTimeout(() => setTest((x) => (x.state === "sent" ? { state: "idle" } : x)), 4000);
     } catch (e) {
-      setTest({ state: "failed", note: e instanceof Error ? e.message : String(e) });
+      setTest({ state: "failed", note: errorText(e) });
     }
   };
   return (

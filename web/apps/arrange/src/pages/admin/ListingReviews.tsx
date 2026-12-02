@@ -4,7 +4,7 @@ import { ApiError } from "@zonventure/api";
 import { useT } from "../../i18n.tsx";
 import { useSession } from "../../session.tsx";
 import { href } from "../../router.ts";
-import { Button, Callout, Card, Dialog, Empty, ErrorBox, Field, ICON, Loading, Page, PageHeader, Pill, Table, Tabs, fmtDateTime, fmtMoney, relTime, useDialogs, useLoad, useToast, type Column } from "../../ui/index.ts";
+import { Button, Callout, Card, Dialog, Empty, ErrorBox, Field, ICON, Loading, Page, PageHeader, Pill, Table, Tabs, errorText, fmtDateTime, fmtMoney, relTime, useDialogs, useLoad, useToast, type Column } from "../../ui/index.ts";
 import { createPasskey, isCancelled, passkeysSupported, signWithPasskey } from "../../ui/webauthn.ts";
 import {
   approveListing, approveOrgPageChange, beginReviewerPasskey, finishReviewerPasskey, listListingLog, listListingReviewers, listListingReviews, listOrgPageChanges, listReviewerPasskeys,
@@ -88,7 +88,7 @@ export function reviewError(e: unknown, t: Translator): string {
   }
   // The browser refuses when this page's address isn't the server's public URL (the passkey's domain).
   if (e instanceof DOMException && e.name === "SecurityError") return t.t("Passkeys work only at this server's public address. Open the console there, or ask the operator to fix the server's public URL.");
-  return e instanceof Error ? e.message : String(e);
+  return errorText(e);
 }
 
 /** A reviewer without a passkey said yes to deciding unsigned, for this browser session. */
@@ -560,7 +560,7 @@ function Log() {
     try {
       setCheck(await verifyListingLog());
     } catch (e) {
-      setCheckError(e instanceof Error ? e.message : String(e));
+      setCheckError(errorText(e));
     } finally {
       setChecking(false);
     }

@@ -9,6 +9,7 @@ import { SamplePreview } from "./SamplePreview.tsx";
 import { StarterGallery } from "./StarterGallery.tsx";
 import { ThemeEditor, ThemeSwatch } from "./ThemeEditor.tsx";
 import { Button, ConfirmModal, ICON, Modal, RailLayout } from "./dz/ui.tsx";
+import { errorText } from "../ui/load.ts";
 
 
 /** Opens the theme editor, on a theme if given: for the theme step's inspector. */
@@ -99,7 +100,7 @@ export function ThemesModal({ graph, initial, onChange, onClose }: Props) {
           : t.t("Saved to the organisation's themes. Its other adventures can start a theme from it."),
       });
     } catch (e) {
-      setShared({ slug: th.slug, text: e instanceof Error ? e.message : String(e) });
+      setShared({ slug: th.slug, text: errorText(e) });
     }
   };
 

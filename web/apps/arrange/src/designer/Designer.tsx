@@ -115,11 +115,10 @@ import { isNarrow as narrowScreen, isTouch } from "./device.ts";
 import { useToast } from "../ui/toast.tsx";
 import "./dz.css";
 import "./designer.css";
+import { errorText } from "../ui/load.ts";
 
 /** A section of Adventure settings. */
 type SettingsSection = ResourceSection | "look" | "languages" | "print";
-
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** How long steps someone else changed stay highlighted. */
 const CHANGED_MS = 8000;

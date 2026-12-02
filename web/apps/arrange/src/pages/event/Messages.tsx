@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Mail, Trash2 } from "lucide-react";
 import { useT } from "../../i18n.tsx";
-import { Button, Card, Dialog, Field, fmtDateTime, fmtWhen, ICON, MarkdownArea, Pill, useDialogs, useToast } from "../../ui/index.ts";
+import { Button, Card, Dialog, Field, errorText, fmtDateTime, fmtWhen, ICON, MarkdownArea, Pill, useDialogs, useToast } from "../../ui/index.ts";
 import { Markdown } from "@zonventure/play-ui";
 import * as api from "./api.ts";
 import type { EventGraph, EventInfo, Message, Photo, Team } from "./api.ts";
@@ -88,7 +88,7 @@ function Composer({ event, teams, onClose, onSent }: { event: Info; teams: Named
       await api.sendMessage(event.id, text, everyone ? undefined : [...chosen], translations);
       onSent();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errorText(e));
     } finally {
       setBusy(false);
     }

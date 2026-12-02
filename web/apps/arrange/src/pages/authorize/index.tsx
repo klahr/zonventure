@@ -3,7 +3,7 @@ import { KeyRound } from "lucide-react";
 import { get, post } from "@zonventure/api";
 import { useT } from "../../i18n.tsx";
 import { useSession } from "../../session.tsx";
-import { Button, Card, ErrorBox, Field, Loading, Page, PageHeader, Row, useLoad } from "../../ui/index.ts";
+import { Button, Card, ErrorBox, Field, Loading, Page, PageHeader, Row, errorText, useLoad } from "../../ui/index.ts";
 import "./authorize.css";
 
 /**
@@ -85,7 +85,7 @@ export function AuthorizePage() {
       },
       (e: unknown) => {
         setBusy(false);
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
       },
     );
   };

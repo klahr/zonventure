@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Game, HostedProvider, PersonaliseSection, PlacesSection, PlayerLink, TrailPrint, WhereSection, adaptable, consoleApi, type HostedEvent } from "@zonventure/hosted";
 import { useT } from "../../i18n.tsx";
-import { Card, ErrorBox, Loading, useToast } from "../../ui/index.ts";
+import { Card, ErrorBox, Loading, errorText, useToast } from "../../ui/index.ts";
 
 /**
  * A hosted event's host page, in the console: the same views its host
@@ -23,7 +23,7 @@ export function HostedCards({ eventId, refresh }: { eventId: number; refresh: nu
         setHosted(h);
         setError(null);
       },
-      (e) => setError(e instanceof Error ? e.message : String(e)),
+      (e) => setError(errorText(e)),
     );
   }, [api]);
   useEffect(load, [load, refresh]);

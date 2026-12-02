@@ -8,6 +8,7 @@ import { Button, ICON } from "./dz/ui.tsx";
 import { isTouch } from "./device.ts";
 import { locate } from "./zones.ts";
 import "./pointmap.css";
+import { errorText } from "../ui/load.ts";
 
 /**
  * Edit a zone on a real map: drag the centre and set the radius of a
@@ -251,7 +252,7 @@ export function ZoneMap({ zone, onChange, areaOnly, maxCorners }: { zone: Zone; 
       mapRef.current?.flyTo({ center: [p.lng, p.lat], zoom: Math.max(mapRef.current.getZoom(), 17) });
       setNote(p.accuracy > 50 ? { text: t.t("GPS is rough here (about {{m}} m). Wait a moment and try again.", { m: p.accuracy }), warn: true } : { text: t.t("Placed to within about {{m}} m.", { m: p.accuracy }) });
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), warn: true });
+      setNote({ text: errorText(e), warn: true });
     } finally {
       setFinding(false);
     }

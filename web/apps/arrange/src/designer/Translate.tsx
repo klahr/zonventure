@@ -9,6 +9,7 @@ import { useT } from "../i18n.tsx";
 import { Button, ICON, Modal } from "./dz/ui.tsx";
 import { STEP } from "./dz/types.tsx";
 import { LANGUAGE_NAMES, languageName } from "../languages.ts";
+import { errorText } from "../ui/load.ts";
 
 /**
  * Translating an adventure. The structure — steps, routes, answers — is
@@ -111,7 +112,7 @@ function MainLanguage({ graph, main, onMainChange, readOnly }: { graph: Graph; m
         disabled={readOnly}
         onChange={(e) => {
           setError(null);
-          onMainChange(e.target.value).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+          onMainChange(e.target.value).catch((err: unknown) => setError(errorText(err)));
         }}
       >
         {Object.keys(LANGUAGE_NAMES).filter((l) => !others.includes(l)).map((l) => (

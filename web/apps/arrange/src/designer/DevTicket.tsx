@@ -3,6 +3,7 @@ import { adventures } from "@zonventure/api";
 import { useT } from "../i18n.tsx";
 import { PanelModal } from "./dz/dialogs.tsx";
 import { Button } from "./dz/ui.tsx";
+import { errorText } from "../ui/load.ts";
 
 /**
  * The author's dev ticket: a phone link that plays the saved draft live —
@@ -58,7 +59,7 @@ export function DevTicketModal({ slug, onClose }: { slug: string; onClose: () =>
                     setNote(t.t("Sent to {{email}}", { email: email.trim() }));
                     setEmail("");
                   })
-                  .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+                  .catch((err: unknown) => setError(errorText(err)))
                   .finally(() => setSending(false));
               }}
             >
@@ -82,7 +83,7 @@ export function DevTicketModal({ slug, onClose }: { slug: string; onClose: () =>
                   void adventures
                     .devReset(slug)
                     .then(() => setNote(t.t("The phone starts over.")))
-                    .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                    .catch((e: unknown) => setError(errorText(e)))
                 }
              >
                 {t.t("Start over")}

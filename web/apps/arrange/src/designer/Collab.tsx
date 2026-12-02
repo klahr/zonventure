@@ -3,7 +3,7 @@ import { Bot, Check, CheckCircle2, GitPullRequestArrow, MessageSquare, Pencil, R
 import { adventures } from "@zonventure/api";
 import { blocksOf, nodeBySlug, type Graph, type GraphDiff, type Node } from "@zonventure/graph";
 import { useT } from "../i18n.tsx";
-import { PersonAvatar, relTime } from "../ui/index.ts";
+import { PersonAvatar, errorText, relTime } from "../ui/index.ts";
 import { peerColor } from "../ui/presence.tsx";
 import { KINDS } from "./blocks/registry.tsx";
 import { summarize } from "./blocks/summary.ts";
@@ -190,7 +190,7 @@ function Composer({
       await onSubmit(text.trim());
       setText("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -436,7 +436,7 @@ function SuggestionView({
       await fn();
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

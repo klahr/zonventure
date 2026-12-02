@@ -6,7 +6,7 @@ import { useT } from "../../i18n.tsx";
 import { CATALOG_ENABLED, href, navigate } from "../../router.ts";
 import { useTopBarTitle } from "../../topbar.tsx";
 import {
-  Button, Card, Dialog, ErrorBox, HelpPopover, ICON, ImageDrop, Loading, Page, PageHeader, Pill, Table, fmtDateTime, fmtMoney, relTime, useDialogs, useLoad, useToast,
+  Button, Card, Dialog, ErrorBox, HelpPopover, ICON, ImageDrop, Loading, Page, PageHeader, Pill, Table, errorText, fmtDateTime, fmtMoney, relTime, useDialogs, useLoad, useToast,
   type Column, type Tone,
 } from "../../ui/index.ts";
 import {
@@ -636,7 +636,7 @@ function SetupCard({ org, connect, onTrusted, onParty, onVerified, onPublisher, 
       toast.ok(t.t("Logo uploaded"));
       reload();
     } catch (e) {
-      toast.err(t.t("Logo upload failed: {{err}}", { err: e instanceof Error ? e.message : String(e) }));
+      toast.err(t.t("Logo upload failed: {{err}}", { err: errorText(e) }));
     } finally {
       setBusy(false);
     }
