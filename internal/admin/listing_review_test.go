@@ -926,3 +926,46 @@ func TestListingReview_ServedMatchesApproved(t *testing.T) {
 		t.Fatalf("platform admin mail = %v", got)
 	}
 }
+
+// TestUpdateEventRefusedChangesNothing: a PATCH refused for one field
+// writes none of the others, even those checked before it.
+func TestUpdateEventRefusedChangesNothing(t *testing.T) {
+	f, cleanup := newListingFixture(t)
+	defer cleanup()
+	path := fmt.Sprintf("/api/admin/events/%d", f.eventID)
+	for _, tc := range []struct {
+		body map[string]any
+		code int
+	}{
+		{map[string]any{"name": "Renamed", "meeting_place": "Gate", "secret_roles": false, "ticket_team_size": 0}, http.StatusBadRequest},
+		{map[string]any{"name": "Renamed", "meeting_place": "Gate", "public_for_sale": false}, http.StatusConflict},
+		{map[string]any{"name": "Renamed", "show_map": true, "translations": map[string]any{"not a tag": map[string]string{"name": "x"}}}, http.StatusBadRequest},
+	} {
+		if w := call(t, f.console, "PATCH", path, tc.body); w.Code != tc.code {
+			t.Fatalf("patch %v: %d %s, want %d", tc.body, w.Code, w.Body, tc.code)
+		}
+		var (
+			name, place     string
+			secret, showMap bool
+		)
+		if err := f.h.DB.QueryRow(`SELECT name, meeting_place, secret_roles, show_map <> 0 FROM events WHERE id = $1`, f.eventID).
+			Scan(&name, &place, &secret, &showMap); err != nil {
+			t.Fatal(err)
+		}
+		if name != "Treasure" || place != "" || !secret || showMap {
+			t.Fatalf("patch %v half-applied: name %q, meeting_place %q, secret_roles %v, show_map %v", tc.body, name, place, secret, showMap)
+		}
+	}
+	// The same fields, all valid, are written together.
+	f.patchEvent(t, map[string]any{"name": "Renamed", "meeting_place": "Gate", "secret_roles": false, "ticket_team_size": 4})
+	var (
+		name, place string
+		size        int
+	)
+	if err := f.h.DB.QueryRow(`SELECT name, meeting_place, ticket_team_size FROM events WHERE id = $1`, f.eventID).Scan(&name, &place, &size); err != nil {
+		t.Fatal(err)
+	}
+	if name != "Renamed" || place != "Gate" || size != 4 {
+		t.Fatalf("after valid patch: name %q, meeting_place %q, team size %d", name, place, size)
+	}
+}
