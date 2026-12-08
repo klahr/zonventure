@@ -60,6 +60,17 @@ const adventureExportFormat = "zonventure-adventure-v1"
 // authoring uploads anyway.
 const maxImportZipBytes = 50 << 20 // 50 MiB
 
+// maxImportUncompressedBytes caps the total decompressed size of all
+// entries in an adventure import. The compressed upload cap alone does
+// not bound memory: a zip bomb of highly compressible entries can
+// expand to many gigabytes. Media in a real export is already
+// compressed, so twice the upload cap leaves ample headroom.
+const maxImportUncompressedBytes int64 = 2 * maxImportZipBytes // 100 MiB
+
+// maxImportZipEntries caps the number of entries in an adventure
+// import archive.
+const maxImportZipEntries = 10000
+
 /* ---------------- Manifest shapes ---------------- */
 
 type exportEnvelope struct {
@@ -464,6 +475,10 @@ func splitImportZip(data []byte) (manifestJSON []byte, assets map[string][]byte,
 	if zerr != nil {
 		return nil, nil, badRequestf("not a valid zip archive")
 	}
+	if len(zr.File) > maxImportZipEntries {
+		return nil, nil, badRequestf("archive has too many entries")
+	}
+	remaining := maxImportUncompressedBytes
 	assets = map[string][]byte{}
 	for _, zf := range zr.File {
 		if zf.FileInfo().IsDir() {
@@ -478,7 +493,7 @@ func splitImportZip(data []byte) (manifestJSON []byte, assets map[string][]byte,
 		if strings.ContainsAny(zf.Name, `\`) || strings.Contains(zf.Name, "..") || strings.HasPrefix(zf.Name, "/") {
 			return nil, nil, badRequestf("archive contains a non-flat path")
 		}
-		b, rerr := readZipFile(zf, maxImportZipBytes)
+		b, rerr := readZipFile(zf, &remaining)
 		if rerr != nil {
 			return nil, nil, badRequestf("read %s: %v", zf.Name, rerr)
 		}
@@ -800,13 +815,37 @@ func importedCredit(adv exportAdventureDTO, org string) string {
 
 /* ---------------- Helpers ---------------- */
 
-func readZipFile(zf *zip.File, max int64) ([]byte, error) {
+// errZipTooLarge is returned when an archive's entries decompress past
+// the import's total size budget.
+var errZipTooLarge = errors.New("archive expands beyond the allowed size")
+
+// readZipFile decompresses one entry, charging its size against the
+// shared *remaining budget (total decompressed bytes left for the whole
+// archive). Entries whose declared size exceeds the budget are rejected
+// before they are opened, and the read is capped at the budget so a
+// lying header cannot get past it. A read shorter or longer than the
+// declared size is an error rather than a silently truncated asset.
+func readZipFile(zf *zip.File, remaining *int64) ([]byte, error) {
+	if zf.UncompressedSize64 > uint64(*remaining) {
+		return nil, errZipTooLarge
+	}
 	rc, err := zf.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, max))
+	b, err := io.ReadAll(io.LimitReader(rc, *remaining+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > *remaining {
+		return nil, errZipTooLarge
+	}
+	if uint64(len(b)) != zf.UncompressedSize64 {
+		return nil, errors.New("entry size does not match its header")
+	}
+	*remaining -= int64(len(b))
+	return b, nil
 }
 
 func extForMime(m string) string {

@@ -65,6 +65,13 @@ const orgExportFormat = "zonventure-org-v1"
 // one bad upload can't OOM the server.
 const maxOrgImportZipBytes int64 = 500 << 20 // 500 MiB
 
+// maxOrgImportUncompressedBytes caps the total decompressed size of an
+// org bundle (zip-bomb guard; see maxImportUncompressedBytes).
+const maxOrgImportUncompressedBytes int64 = 2 * maxOrgImportZipBytes // 1 GiB
+
+// maxOrgImportZipEntries caps the number of entries in an org bundle.
+const maxOrgImportZipEntries = 100000
+
 // orgExportEnvelope is the top-level manifest written to org.json.
 // All FKs use idx-based references so the importer mints fresh
 // primary keys without surprises.
@@ -1295,6 +1302,10 @@ func splitOrgImportZip(data []byte) (manifestJSON []byte, assets map[string][]by
 	if zerr != nil {
 		return nil, nil, badRequestf("not a valid zip archive")
 	}
+	if len(zr.File) > maxOrgImportZipEntries {
+		return nil, nil, badRequestf("archive has too many entries")
+	}
+	remaining := maxOrgImportUncompressedBytes
 	assets = map[string][]byte{}
 	for _, zf := range zr.File {
 		if zf.FileInfo().IsDir() {
@@ -1303,7 +1314,7 @@ func splitOrgImportZip(data []byte) (manifestJSON []byte, assets map[string][]by
 		if strings.ContainsAny(zf.Name, `\`) || strings.Contains(zf.Name, "..") || strings.HasPrefix(zf.Name, "/") {
 			return nil, nil, badRequestf("archive contains a non-flat path")
 		}
-		b, rerr := readZipFile(zf, maxOrgImportZipBytes)
+		b, rerr := readZipFile(zf, &remaining)
 		if rerr != nil {
 			return nil, nil, badRequestf("read %s: %v", zf.Name, rerr)
 		}
