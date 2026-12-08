@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -206,6 +207,26 @@ func TestHandleTicketCheckoutCompleted_HappyPath(t *testing.T) {
 			return "Sold by Zonventure AB · Org. no. 559000-0000"
 		},
 	}
+	// A session naming this purchase in its metadata, but not the one
+	// we opened (an organisation's own connected account can mint any
+	// metadata), or for another amount, fulfils nothing.
+	forgedSession := buildSessionCompletedEvent(t, purchaseID, "cs_attacker")
+	forgedSession.Account = "acct_attacker"
+	forgedAmount := buildSessionCompletedEvent(t, purchaseID, "cs_test_abc")
+	forgedAmount.Checkout.AmountSubtotal = 1
+	for _, ev := range []payments.Event{forgedSession, forgedAmount} {
+		if err := admin.ExportedHandleTicketCheckoutCompleted(h, context.Background(), ev); err != nil {
+			t.Fatalf("handle forged: %v", err)
+		}
+	}
+	var forgedState string
+	if err := db.QueryRow(`SELECT state FROM ticket_purchases WHERE id = $1`, purchaseID).Scan(&forgedState); err != nil {
+		t.Fatal(err)
+	}
+	if forgedState != "pending" || len(mailerStub.messages) != 0 {
+		t.Fatalf("forged event fulfilled the purchase: state %q, %d mails", forgedState, len(mailerStub.messages))
+	}
+
 	event := buildSessionCompletedEvent(t, purchaseID, "cs_test_abc")
 	if err := admin.ExportedHandleTicketCheckoutCompleted(h, context.Background(), event); err != nil {
 		t.Fatalf("handle: %v", err)
@@ -543,6 +564,41 @@ func TestHandleTicketCheckoutCompleted_RejectsUnpaid(t *testing.T) {
 // test stays decoupled from any specific SDK shape.
 func buildSessionCompletedEvent(t *testing.T, ticketPurchaseID int64, sessionID string) payments.Event {
 	t.Helper()
+	return buildPaidEvent(t, ticketPurchaseID, sessionID, 2500, "eur")
+}
+
+// buildPaidEvent is buildSessionCompletedEvent for a purchase of another
+// price: the webhook fulfils only a session for the row's own amount.
+func buildPaidEvent(t *testing.T, ticketPurchaseID int64, sessionID string, amountCents int64, currency string) payments.Event {
+	t.Helper()
+	ev := buildSessionCompletedEventAt(ticketPurchaseID, sessionID)
+	ev.Checkout.AmountTotal = amountCents
+	ev.Checkout.AmountSubtotal = amountCents
+	ev.Checkout.Currency = currency
+	return ev
+}
+
+// paidEventForRow builds the paid checkout event for a purchase the
+// handlers opened a checkout for: its stored session, amount and
+// currency, as the provider would send them.
+func paidEventForRow(t *testing.T, db *sql.DB, ticketPurchaseID int64) payments.Event {
+	t.Helper()
+	var (
+		session  string
+		amount   int64
+		currency string
+	)
+	if err := db.QueryRow(`SELECT COALESCE(stripe_session_id, ''), amount_cents, currency FROM ticket_purchases WHERE id = $1`,
+		ticketPurchaseID).Scan(&session, &amount, &currency); err != nil {
+		t.Fatal(err)
+	}
+	if session == "" {
+		t.Fatalf("ticket purchase %d has no stored session", ticketPurchaseID)
+	}
+	return buildPaidEvent(t, ticketPurchaseID, session, amount, strings.ToLower(currency))
+}
+
+func buildSessionCompletedEventAt(ticketPurchaseID int64, sessionID string) payments.Event {
 	return payments.Event{
 		Provider: "test",
 		Type:     payments.EventCheckoutCompleted,
@@ -550,10 +606,11 @@ func buildSessionCompletedEvent(t *testing.T, ticketPurchaseID int64, sessionID 
 		Created:  time.Now(),
 		Metadata: map[string]string{"zv_ticket_purchase_id": itoa64(ticketPurchaseID)},
 		Checkout: &payments.CheckoutDetail{
-			SessionID:     sessionID,
-			AmountTotal:   2500,
-			Currency:      "eur",
-			PaymentStatus: payments.PaymentStatusPaid,
+			SessionID:      sessionID,
+			AmountTotal:    2500,
+			AmountSubtotal: 2500,
+			Currency:       "eur",
+			PaymentStatus:  payments.PaymentStatusPaid,
 		},
 	}
 }

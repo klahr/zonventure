@@ -315,8 +315,12 @@ func (h *Handlers) TopUpMyBalance(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusBadGateway, "checkout create failed", err)
 		return
 	}
+	// The webhook credits the top-up only for this session id, so
+	// without it stored the payment could never land: don't hand out
+	// the checkout URL.
 	if _, err := h.DB.ExecContext(ctx, `UPDATE billing_top_ups SET provider_session_id = $2 WHERE id = $1`, id, sess.SessionID); err != nil {
-		logx.Warn("admin.billing.top_up.session", "top_up_id", id, "err", err.Error())
+		httpx.ServerErr(w, http.StatusInternalServerError, "top-up failed", err)
+		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]string{"checkout_url": sess.URL})
 }
@@ -341,10 +345,12 @@ func (h *Handlers) handleTopUpCompleted(ctx context.Context, event payments.Even
 		orgID           int64
 		amount, bonus   int64
 		currency, state string
+		storedSession   sql.NullString
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT org_id, amount_cents, bonus_cents, currency, state FROM billing_top_ups WHERE id = $1 FOR UPDATE
-	`, id).Scan(&orgID, &amount, &bonus, &currency, &state)
+		SELECT org_id, amount_cents, bonus_cents, currency, state, provider_session_id
+		FROM billing_top_ups WHERE id = $1 FOR UPDATE
+	`, id).Scan(&orgID, &amount, &bonus, &currency, &state, &storedSession)
 	if errors.Is(err, sql.ErrNoRows) {
 		logx.Warn("payments.top_up.unknown", "top_up_id", id)
 		return nil
@@ -352,9 +358,16 @@ func (h *Handlers) handleTopUpCompleted(ctx context.Context, event payments.Even
 	if err != nil || state == "paid" {
 		return err
 	}
+	// Top-ups are paid on the platform's own account, through the
+	// session TopUpMyBalance opened: never trust the metadata id alone.
+	if why := checkoutMatchesRow(event, storedSession, amount, currency, true); why != "" {
+		logx.Warn("payments.top_up.mismatch", "top_up_id", id, "reason", why,
+			"session", event.Checkout.SessionID, "account", event.Account)
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE billing_top_ups SET state = 'paid', paid_at = now(), provider_session_id = $2 WHERE id = $1
-	`, id, event.Checkout.SessionID); err != nil {
+		UPDATE billing_top_ups SET state = 'paid', paid_at = now() WHERE id = $1
+	`, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `

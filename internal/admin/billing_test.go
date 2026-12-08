@@ -122,7 +122,28 @@ func TestBilling_TopUp(t *testing.T) {
 		t.Errorf("checkout: %+v", c)
 	}
 	ev := payments.Event{Type: payments.EventCheckoutCompleted, ID: "evt_top_up", Created: time.Now(), Metadata: c.Metadata,
-		Checkout: &payments.CheckoutDetail{SessionID: "cs_top_up", AmountTotal: 200000, Currency: "sek", PaymentStatus: payments.PaymentStatusPaid, CustomerID: "cus_acme"}}
+		Checkout: &payments.CheckoutDetail{SessionID: "cs_top_up", AmountTotal: 200000, AmountSubtotal: 200000, Currency: "sek", PaymentStatus: payments.PaymentStatusPaid, CustomerID: "cus_acme"}}
+	// The same top-up id from a session that isn't the one we opened, or
+	// from an organisation's connected account, credits nothing.
+	forged := func(mod func(*payments.Event)) payments.Event {
+		e := ev
+		c := *ev.Checkout
+		e.Checkout = &c
+		mod(&e)
+		return e
+	}
+	for name, bad := range map[string]payments.Event{
+		"other session":     forged(func(e *payments.Event) { e.Checkout.SessionID = "cs_attacker" }),
+		"connected account": forged(func(e *payments.Event) { e.Account = "acct_attacker" }),
+		"other amount":      forged(func(e *payments.Event) { e.Checkout.AmountSubtotal = 100 }),
+	} {
+		if err := admin.ExportedHandleTopUpCompleted(f.h, context.Background(), bad); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := f.balance(t); got != 0 {
+			t.Fatalf("%s: balance = %d, want 0", name, got)
+		}
+	}
 	for range 2 {
 		if err := admin.ExportedHandleTopUpCompleted(f.h, context.Background(), ev); err != nil {
 			t.Fatalf("fulfil: %v", err)

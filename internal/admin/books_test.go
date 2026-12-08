@@ -69,7 +69,7 @@ func TestShop_Book(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT id FROM ticket_purchases WHERE kind = 'book' ORDER BY id LIMIT 1`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	ev := buildSessionCompletedEvent(t, id, "cs_market")
+	ev := paidEventForRow(t, f.h.DB, id)
 	ev.Checkout.Shipping = &payments.Shipping{Name: "Kim", Line1: "Storgatan 1", PostalCode: "111 22", City: "Stockholm", Country: "SE"}
 	if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, context.Background(), ev); err != nil {
 		t.Fatalf("fulfil: %v", err)

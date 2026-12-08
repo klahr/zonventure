@@ -197,7 +197,9 @@ func (h *Handlers) startHostedCheckout(w http.ResponseWriter, r *http.Request, p
 	}
 	if _, err := h.DB.ExecContext(r.Context(),
 		`UPDATE ticket_purchases SET stripe_session_id = $1 WHERE id = $2`, sessID, purchaseID); err != nil {
-		logx.Warn("admin.hosted.session_id_persist", "purchase_id", purchaseID, "err", err.Error())
+		// The webhook fulfils only the stored session: no URL without it.
+		httpx.ServerErr(w, http.StatusInternalServerError, "checkout failed", err)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.JSON(w, http.StatusOK, hostedCheckout{CheckoutURL: url, HostURL: hostURL})

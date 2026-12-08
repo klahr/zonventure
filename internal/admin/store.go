@@ -207,10 +207,11 @@ func (h *Handlers) BuyTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.DB.ExecContext(r.Context(),
 		`UPDATE ticket_purchases SET stripe_session_id = $1 WHERE id = $2`, sessID, purchaseID); err != nil {
-		// Non-fatal — the checkout URL still works; we lose the dedupe
-		// cushion but the metadata-keyed lookup in the webhook still
-		// finds the row.
-		logx.Warn("admin.store.buy.session_id_persist", "purchase_id", purchaseID, "err", err.Error())
+		// The webhook fulfils only a row whose stored session id
+		// matches, so a buyer paying this checkout would get nothing:
+		// don't hand out the URL.
+		httpx.ServerErr(w, http.StatusInternalServerError, "purchase create failed", err)
+		return
 	}
 	// no-store on the buyer-specific checkout URL so a shared proxy
 	// can't hand the same Stripe Checkout session to a second buyer.
@@ -354,7 +355,8 @@ func (h *Handlers) BuyTicketByOrg(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := h.DB.ExecContext(r.Context(),
 		`UPDATE ticket_purchases SET stripe_session_id = $1 WHERE id = $2`, sessID, purchaseID); err != nil {
-		logx.Warn("admin.store.buy.session_id_persist", "purchase_id", purchaseID, "err", err.Error())
+		httpx.ServerErr(w, http.StatusInternalServerError, "purchase create failed", err)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.JSON(w, http.StatusOK, BuyTicketResponse{CheckoutURL: url})
@@ -496,15 +498,31 @@ func (h *Handlers) handleTicketCheckoutCompleted(ctx context.Context, event paym
 		partyName  string
 		letterLang string
 		buyerLang  string
+		amount     int64
+		currency   string
+		session    sql.NullString
 	)
 	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(event_id, 0), buyer_email, team_size, state, kind, party_offer_id, party_name, letter_lang, buyer_lang
+		SELECT COALESCE(event_id, 0), buyer_email, team_size, state, kind, party_offer_id, party_name, letter_lang, buyer_lang,
+		       amount_cents, currency, stripe_session_id
 		FROM ticket_purchases WHERE id = $1 FOR UPDATE
-	`, purchaseID).Scan(&eventID, &buyerEmail, &teamSize, &state, &kind, &offerID, &partyName, &letterLang, &buyerLang); err != nil {
+	`, purchaseID).Scan(&eventID, &buyerEmail, &teamSize, &state, &kind, &offerID, &partyName, &letterLang, &buyerLang,
+		&amount, &currency, &session); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
+	}
+	// Only the session we opened for this row fulfils it (or refreshes
+	// its charge id once paid). A store sale is charged on the seller's
+	// connected account, and its session id, unique across Stripe and
+	// stored when we opened it, is what ties the event to that seller;
+	// hosted passes are the platform's own sales.
+	platformOnly := kind == "hosted" || kind == "hosted_teams"
+	if why := checkoutMatchesRow(event, session, amount, currency, platformOnly); why != "" {
+		logx.Warn("payments.ticket_checkout.mismatch", "ticket_purchase_id", purchaseID, "reason", why,
+			"session", event.Checkout.SessionID, "account", event.Account)
+		return nil
 	}
 	if state == "paid" {
 		// Already fulfilled. Refresh the charge id in case the field

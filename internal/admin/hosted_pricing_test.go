@@ -22,7 +22,7 @@ func (f *partyFixture) pay(t *testing.T, kind string) int64 {
 	if err := f.h.DB.QueryRow(`SELECT id FROM ticket_purchases WHERE kind = $1 ORDER BY id DESC LIMIT 1`, kind).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	ev := buildSessionCompletedEvent(t, id, "cs_"+kind+"_"+strconv.FormatInt(id, 10))
+	ev := paidEventForRow(t, f.h.DB, id)
 	if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, context.Background(), ev); err != nil {
 		t.Fatalf("fulfil %s: %v", kind, err)
 	}

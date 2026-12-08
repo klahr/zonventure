@@ -95,7 +95,7 @@ func TestPostedTicket(t *testing.T) {
 		t.Errorf("purchase letter_lang = %q, want sv", lang)
 	}
 
-	ev := buildSessionCompletedEvent(t, purchaseID, "cs_rec")
+	ev := paidEventForRow(t, db, purchaseID)
 	ev.Checkout.Shipping = &payments.Shipping{Name: "Ada Buyer", Line1: "Storgatan 1", PostalCode: "111 22", City: "Stockholm", Country: "SE"}
 	must(admin.ExportedHandleTicketCheckoutCompleted(h, context.Background(), ev))
 	var street, teamLang string

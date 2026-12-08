@@ -151,7 +151,7 @@ func (f *partyFixture) book(t *testing.T, kids int) (int64, string) {
 	if want := admin.PartyPriceCents(19900, 2900, kids); amount != want {
 		t.Errorf("amount = %d, want %d", amount, want)
 	}
-	ev := buildSessionCompletedEvent(t, purchaseID, "cs_party_"+strconv.FormatInt(purchaseID, 10))
+	ev := paidEventForRow(t, f.h.DB, purchaseID)
 	if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, context.Background(), ev); err != nil {
 		t.Fatalf("fulfil: %v", err)
 	}

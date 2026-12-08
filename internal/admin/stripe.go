@@ -116,6 +116,13 @@ func (h *Handlers) PaymentsWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case payments.EventCardSaved:
+		// Cards for monthly billing are saved on the platform's own
+		// account; one saved on a connected account (which the org
+		// controls, metadata and all) is none of ours.
+		if event.Account != "" {
+			logx.Warn("payments.webhook.card_saved.connected_account", "event_id", event.ID, "account", event.Account)
+			break
+		}
 		if err := h.handleCardSaved(r.Context(), event); err != nil {
 			logx.Error("payments.webhook.card_saved", "event_id", event.ID, "err", err.Error())
 			http.Error(w, "handler failed", http.StatusInternalServerError)
@@ -339,6 +346,38 @@ func (h *Handlers) handleCheckoutCompleted(ctx context.Context, event payments.E
 	return nil
 }
 
+// checkoutMatchesRow checks that a completed-checkout event is the very
+// session we opened for a row, not just one carrying the row's id in its
+// metadata. Metadata is set by whoever creates the session, and the
+// Connect webhook relays sessions from every connected account, so an
+// organisation can make its own Stripe account send a correctly signed
+// event naming any of our ids. What it can't forge is the session id we
+// stored when we opened the checkout, so that must match, and a row with
+// none stored is refused. The amount and currency are cross-checked
+// against the row as well, and a platform-only sale (top-ups, hosted
+// passes) must have happened on the platform's own account.
+//
+// Returns "" when the event matches, else a short reason for the log.
+func checkoutMatchesRow(event payments.Event, storedSession sql.NullString, amountCents int64, currency string, platformOnly bool) string {
+	c := event.Checkout
+	switch {
+	case c == nil:
+		return "no_checkout"
+	case !storedSession.Valid || storedSession.String == "":
+		return "no_stored_session"
+	case c.SessionID != storedSession.String:
+		return "session_mismatch"
+	case platformOnly && event.Account != "":
+		return "account_mismatch"
+	// Subtotal, not total: our price before any tax Stripe added on top.
+	case c.AmountSubtotal != amountCents:
+		return "amount_mismatch"
+	case !strings.EqualFold(strings.TrimSpace(c.Currency), strings.TrimSpace(currency)):
+		return "currency_mismatch"
+	}
+	return ""
+}
+
 // RefundPurchase initiates a refund for a paid purchase. The actual
 // state flip from "paid" → "refunded" happens via the
 // charge.refunded webhook so the same code path runs whether the
@@ -476,7 +515,9 @@ const stripeRefundReconcileWindow = 24 * time.Hour
 // handleCheckoutFailed marks the purchase named in the session metadata
 // failed when an async payment method is declined after its session
 // completed "unpaid". Only pending rows move, so a late or replayed
-// delivery can't undo a fulfilment.
+// delivery can't undo a fulfilment. A ticket purchase's session must be
+// the one stored on the row, so a session on another (connected)
+// account naming our id can't fail it.
 func (h *Handlers) handleCheckoutFailed(ctx context.Context, event payments.Event) error {
 	if event.Checkout == nil {
 		return nil
@@ -488,8 +529,7 @@ func (h *Handlers) handleCheckoutFailed(ctx context.Context, event payments.Even
 			   AND (provider_session_id IS NULL OR provider_session_id = $2)`},
 		{"zv_ticket_purchase_id", `
 			UPDATE ticket_purchases SET state = 'failed'
-			 WHERE id = $1 AND state = 'pending'
-			   AND (stripe_session_id IS NULL OR stripe_session_id = $2)`},
+			 WHERE id = $1 AND state = 'pending' AND stripe_session_id = $2`},
 	} {
 		idStr := event.Metadata[t.key]
 		if idStr == "" {

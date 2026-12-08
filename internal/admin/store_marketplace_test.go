@@ -146,7 +146,7 @@ func TestStoreTeam_PaidPhones(t *testing.T) {
 		VALUES ($1, 'kim@example.com', 4, 49900, 'sek', 'cs_paid', 6400) RETURNING id`, f.eventID).Scan(&purchaseID); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, context.Background(), buildSessionCompletedEvent(t, purchaseID, "cs_paid")); err != nil {
+	if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, context.Background(), buildPaidEvent(t, purchaseID, "cs_paid", 49900, "sek")); err != nil {
 		t.Fatalf("fulfil: %v", err)
 	}
 	var paid int
@@ -174,7 +174,7 @@ func TestStoreRefund_FeeBackOnlyBeforePlay(t *testing.T) {
 			VALUES ($1, 'kim@example.com', 3, 49900, 'sek', $2, 4900) RETURNING id`, f.eventID, session).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, ctx, buildSessionCompletedEvent(t, id, session)); err != nil {
+		if err := admin.ExportedHandleTicketCheckoutCompleted(f.h, ctx, buildPaidEvent(t, id, session, 49900, "sek")); err != nil {
 			t.Fatalf("fulfil: %v", err)
 		}
 		if err := f.db.QueryRow(`UPDATE ticket_purchases SET stripe_charge_id = $2 WHERE id = $1 RETURNING team_id`, id, charge).Scan(&team); err != nil {
