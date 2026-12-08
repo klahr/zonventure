@@ -112,12 +112,19 @@ export interface PlayViewProps {
   cheat?: string;
 }
 
+/** Whether the view shows anything that counts down, so the clock must tick. */
+function showsTime(view: play.View): boolean {
+  if (view.ends_at || view.deadline || view.blocked_until || view.next_hint) return true;
+  const blocks = [...(view.blocks ?? []), ...(view.items ?? []).flatMap((i) => i.blocks ?? [])];
+  return blocks.some((b) => b.kind === "countdown" && !!b.ends_at);
+}
+
 export function PlayView(props: PlayViewProps) {
   const { view } = props;
   const brand = useMemo(() => withTheme(props.brand, view.theme, view.theme_look), [props.brand, view.theme, view.theme_look]);
   const t = props.t ?? english;
   const live = props.live ?? true;
-  const now = useEngineClock(view.now, live);
+  const now = useEngineClock(view.now, live, showsTime(view));
   const burst = useBurst(props.feedback ?? null, brand?.style);
   useAnswerSound(props.feedback ?? null, brand?.style);
   const [hintsOpen, setHintsOpen] = useState(false);

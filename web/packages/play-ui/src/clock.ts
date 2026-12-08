@@ -8,19 +8,21 @@ import { useEffect, useMemo, useState } from "react";
  * from view.now at the device's rate, so a countdown stays right even on
  * a phone set to the wrong time. Frozen, it stays at view.now, which is
  * what the simulator wants: its clock moves only when the author says.
+ * `tick` re-renders every second; leave it off when nothing shows the time.
  */
-export function useEngineClock(nowIso: string, live: boolean): number {
+export function useEngineClock(nowIso: string, live: boolean, tick = live): number {
   const base = Date.parse(nowIso);
   // When this view arrived. Keyed on nowIso so every new view restarts
   // the count from its own timestamp.
   const receivedAt = useMemo(() => Date.now(), [nowIso]);
-  const [, tick] = useState(0);
+  const [, bump] = useState(0);
+  const ticking = live && tick;
 
   useEffect(() => {
-    if (!live) return;
-    const id = setInterval(() => tick((n) => n + 1), 1000);
+    if (!ticking) return;
+    const id = setInterval(() => bump((n) => n + 1), 1000);
     return () => clearInterval(id);
-  }, [live]);
+  }, [ticking]);
 
   return live ? base + (Date.now() - receivedAt) : base;
 }

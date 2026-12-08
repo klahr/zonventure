@@ -57,6 +57,8 @@ function credit(): string {
 }
 
 const TILE = 256;
+/** Pixels the frame's centre moves in when the team's position moves it; well inside fitZoom's margin. */
+const FRAME_SNAP = 32;
 
 /** Metres per pixel at a latitude and zoom. */
 const metresPerPixel = (lat: number, z: number) => (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** z;
@@ -109,8 +111,11 @@ export function StaticMap({ zone, width, height, className, team, pins = [], zoo
     const ps = pts.map(([la, ln]) => project(la, ln, z));
     const frame = all.map(([la, ln]) => project(la, ln, z));
     // Centre on the shape itself, which for a polygon is not its lat/lng.
-    const cx = (Math.max(...frame.map((p) => p.x)) + Math.min(...frame.map((p) => p.x))) / 2;
-    const cy = (Math.max(...frame.map((p) => p.y)) + Math.min(...frame.map((p) => p.y))) / 2;
+    // While the walking team moves the frame, snap it to a coarse grid so
+    // each GPS fix does not draw a new vector picture.
+    const snap = (v: number) => (zoom || !team ? v : Math.round(v / FRAME_SNAP) * FRAME_SNAP);
+    const cx = snap((Math.max(...frame.map((p) => p.x)) + Math.min(...frame.map((p) => p.x))) / 2);
+    const cy = snap((Math.max(...frame.map((p) => p.y)) + Math.min(...frame.map((p) => p.y))) / 2);
     const left = cx - width / 2;
     const top = cy - height / 2;
     const n = 2 ** z;

@@ -79,6 +79,8 @@ function creditOf(map: SnapshotMap): string {
   return (new DOMParser().parseFromString(html, "text/html").body.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** Pictures kept, most recently used last; the oldest go beyond this. */
+const MAX_PICTURES = 24;
 const pictures = new Map<string, Promise<string | null>>();
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -88,12 +90,17 @@ const keyOf = (lng: number, lat: number, zoom: number, width: number, height: nu
 /**
  * A picture of the vector map centred on lng/lat at MapLibre's `zoom`,
  * width × height CSS pixels; null when it could not be drawn, so the
- * caller can fall back. Pictures are drawn one at a time and kept.
+ * caller can fall back. Pictures are drawn one at a time; the last
+ * MAX_PICTURES used are kept.
  */
 export function vectorPicture(lng: number, lat: number, zoom: number, width: number, height: number): Promise<string | null> {
   const key = keyOf(lng, lat, zoom, width, height);
   const known = pictures.get(key);
-  if (known) return known;
+  if (known) {
+    pictures.delete(key);
+    pictures.set(key, known);
+    return known;
+  }
   const load = loader;
   const style = vectorStyle();
   if (!load || !style) return Promise.resolve(null);
@@ -121,9 +128,10 @@ export function vectorPicture(lng: number, lat: number, zoom: number, width: num
     .catch(() => null);
   queue = p;
   pictures.set(key, p);
+  if (pictures.size > MAX_PICTURES) pictures.delete(pictures.keys().next().value!);
   // A failure is not kept: the next render tries again.
   void p.then((src) => {
-    if (src === null) pictures.delete(key);
+    if (src === null && pictures.get(key) === p) pictures.delete(key);
   });
   return p;
 }
