@@ -237,7 +237,10 @@ func (h *Handlers) handleCheckoutCompleted(ctx context.Context, event payments.E
 		// Already fulfilled by a prior delivery of this event or by
 		// the simulated /confirm flow during dev. Idempotent — refresh
 		// the metadata in case the charge id arrived later.
-		return updatePurchaseStripeMetadata(ctx, tx, purchaseID, *event.Checkout)
+		if err := updatePurchaseStripeMetadata(ctx, tx, purchaseID, *event.Checkout); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if state != "pending" {
 		// refunded / failed — don't reopen.

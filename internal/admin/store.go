@@ -527,7 +527,10 @@ func (h *Handlers) handleTicketCheckoutCompleted(ctx context.Context, event paym
 	if state == "paid" {
 		// Already fulfilled. Refresh the charge id in case the field
 		// only landed on a later delivery.
-		return updateTicketStripeMetadata(ctx, tx, purchaseID, *event.Checkout)
+		if err := updateTicketStripeMetadata(ctx, tx, purchaseID, *event.Checkout); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if state != "pending" {
 		return nil
