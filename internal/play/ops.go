@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	effectq "github.com/klahr/zonventure/internal/effects"
 	"github.com/klahr/zonventure/internal/graph"
@@ -112,45 +113,72 @@ func (e *Engine) StartEvent(ctx context.Context, eventID int64) error {
 	// A team placed after the event has been paused counts from the
 	// clock as it reads now, not the pauses before it joined.
 	clock := pauseClock(paused, pausedAt, now)
+	// The event row is released before the teams are placed: players
+	// opening the event wait on it, and placing many teams takes a while.
+	// Each team is placed in its own transaction, so one that fails is
+	// left unplaced for a retry.
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	g, err := e.graph(ctx, e.DB, graphID)
+	if err != nil {
+		return err
+	}
 	for _, p := range teams {
-		teamID := p.id
-		g, err := e.graph(ctx, tx, graphID)
-		if err != nil {
+		if err := e.placeTeam(ctx, eventID, graphID, g, p.id, p.lang, now, clock); err != nil {
 			return err
 		}
-		// The team starts in the language it was given, if the adventure
-		// is translated into it; the main language is stored as "".
-		lang := p.lang
-		if lang == g.Language || !slices.Contains(g.Languages(), lang) {
-			lang = ""
-		}
+	}
+	return nil
+}
+
+// placeTeam gives one team its state on the event's graph and, unless it
+// waits at the start, its first step. A team another call placed first is
+// left alone.
+func (e *Engine) placeTeam(ctx context.Context, eventID, graphID int64, g *graph.Graph, teamID int64, lang string, now time.Time, clock int) error {
+	tx, err := e.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// The team starts in the language it was given, if the adventure
+	// is translated into it; the main language is stored as "".
+	if lang == g.Language || !slices.Contains(g.Languages(), lang) {
+		lang = ""
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO team_graph_state (team_id, event_id, graph_id, started_at, node_entered_at, updated_at, start_paused, node_paused, lang)
+		VALUES ($1, $2, $3, $4, $4, $4, $5, $5, $6)
+		ON CONFLICT (team_id) DO NOTHING
+	`, teamID, eventID, graphID, now, clock, lang)
+	if err != nil {
+		return fmt.Errorf("placing team %d: %w", teamID, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return nil
+	}
+	// The roles' kits, in the backpack before the first step, which
+	// may already ask what the team carries.
+	for item, q := range g.Kit() {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO team_graph_state (team_id, event_id, graph_id, started_at, node_entered_at, updated_at, start_paused, node_paused, lang)
-			VALUES ($1, $2, $3, $4, $4, $4, $5, $5, $6)
-		`, teamID, eventID, graphID, now, clock, lang); err != nil {
-			return fmt.Errorf("placing team %d: %w", teamID, err)
+			INSERT INTO team_items (team_id, item, qty) VALUES ($1, $2, $3)
+			ON CONFLICT (team_id, item) DO UPDATE SET qty = team_items.qty + EXCLUDED.qty
+		`, teamID, item, q); err != nil {
+			return fmt.Errorf("packing team %d's kit: %w", teamID, err)
 		}
-		// The roles' kits, in the backpack before the first step, which
-		// may already ask what the team carries.
-		for item, q := range g.Kit() {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO team_items (team_id, item, qty) VALUES ($1, $2, $3)
-				ON CONFLICT (team_id, item) DO UPDATE SET qty = team_items.qty + EXCLUDED.qty
-			`, teamID, item, q); err != nil {
-				return fmt.Errorf("packing team %d's kit: %w", teamID, err)
-			}
-		}
-		s, err := e.loadTeam(ctx, tx, teamID)
-		if err != nil {
-			return err
-		}
-		// A team that chooses its start — or must enter a start code, or
-		// stand at the starting point — waits at the start screen until it
-		// does, so the clock only starts when it actually begins. Everyone
-		// else is placed at the first step now.
-		if s.HoldsAtStart() {
-			continue
-		}
+	}
+	s, err := e.loadTeam(ctx, tx, teamID)
+	if err != nil {
+		return err
+	}
+	// A team that chooses its start — or must enter a start code, or
+	// stand at the starting point — waits at the start screen until it
+	// does, so the clock only starts when it actually begins. Everyone
+	// else is placed at the first step now.
+	if !s.HoldsAtStart() {
 		step, err := walk.First(s.G, s)
 		if err != nil {
 			return fmt.Errorf("placing team %d: %w", teamID, err)
@@ -263,9 +291,13 @@ func (e *Engine) Pick(ctx context.Context, teamID int64, node, block, choice str
 
 // savePicks writes the team's quiz answers. Session.Pick refuses a change
 // once the step is left, so an answer written here is always one the
-// team may still hold.
+// team may still hold. Only picks that differ from those loaded are
+// written.
 func savePicks(ctx context.Context, tx *sql.Tx, s *teamState) error {
 	for key, choice := range s.Picks {
+		if was, ok := s.storedPicks[key]; ok && was == choice {
+			continue
+		}
 		node, block, _ := strings.Cut(key, "\x00")
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO team_block_picks (team_id, node, block_id, choice, picked_at) VALUES ($1, $2, $3, $4, $5)

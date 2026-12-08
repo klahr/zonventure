@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -116,16 +117,11 @@ func fixes(ctx context.Context, q Querier, teamID int64) ([]fix, error) {
 // pings, however old.
 func (PingLocator) Position(ctx context.Context, q Querier, teamID int64) (float64, float64, bool, error) {
 	fs, err := fixes(ctx, q, teamID)
-	if err != nil || len(fs) == 0 {
+	if err != nil {
 		return 0, 0, false, err
 	}
-	latest := fs[0]
-	for _, f := range fs[1:] {
-		if f.at.After(latest.at) {
-			latest = f
-		}
-	}
-	return latest.lat, latest.lng, true, nil
+	lat, lng, ok := latestFix(fs)
+	return lat, lng, ok, nil
 }
 
 // Phones implements PhoneLocator: the trusted pings of the phones that
@@ -135,13 +131,42 @@ func (PingLocator) Phones(ctx context.Context, q Querier, teamID int64, now time
 	if err != nil {
 		return nil, err
 	}
+	return freshPhones(fs, now), nil
+}
+
+// both is Position and Phones from one read of the pings.
+func (PingLocator) both(ctx context.Context, q Querier, teamID int64, now time.Time) (float64, float64, bool, []Phone, error) {
+	fs, err := fixes(ctx, q, teamID)
+	if err != nil {
+		return 0, 0, false, nil, err
+	}
+	lat, lng, ok := latestFix(fs)
+	return lat, lng, ok, freshPhones(fs, now), nil
+}
+
+// latestFix is the most recent of fs.
+func latestFix(fs []fix) (float64, float64, bool) {
+	if len(fs) == 0 {
+		return 0, 0, false
+	}
+	latest := fs[0]
+	for _, f := range fs[1:] {
+		if f.at.After(latest.at) {
+			latest = f
+		}
+	}
+	return latest.lat, latest.lng, true
+}
+
+// freshPhones are the phones of fs heard within phoneFreshSeconds of now.
+func freshPhones(fs []fix, now time.Time) []Phone {
 	out := []Phone{}
 	for _, f := range fs {
 		if now.Sub(f.at).Seconds() <= phoneFreshSeconds {
 			out = append(out, Phone{Slot: f.slot, Position: session.Position{Lat: f.lat, Lng: f.lng}})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // walkStep is how far a phone must get from where it last counted before
@@ -332,7 +357,19 @@ func usesWalked(g *graph.Graph) bool {
 // request marked ForPhone — and, where the graph asks, how far it has
 // walked on its current node.
 func (e *Engine) locate(ctx context.Context, q Querier, s *teamState) error {
-	lat, lng, ok, err := e.locator().Position(ctx, q, s.teamID)
+	var (
+		lat, lng float64
+		ok       bool
+		phones   []Phone
+		err      error
+	)
+	loc := e.locator()
+	pl, perPhone := loc.(PhoneLocator)
+	if pings, isPings := loc.(PingLocator); isPings {
+		lat, lng, ok, phones, err = pings.both(ctx, q, s.teamID, s.Now)
+	} else {
+		lat, lng, ok, err = loc.Position(ctx, q, s.teamID)
+	}
 	if err != nil {
 		return fmt.Errorf("reading position: %w", err)
 	}
@@ -360,10 +397,11 @@ func (e *Engine) locate(ctx context.Context, q Querier, s *teamState) error {
 		}
 		s.Players = players
 	}
-	if pl, ok := e.locator().(PhoneLocator); ok {
-		phones, err := pl.Phones(ctx, q, s.teamID, s.Now)
-		if err != nil {
-			return fmt.Errorf("reading phone positions: %w", err)
+	if perPhone {
+		if phones == nil {
+			if phones, err = pl.Phones(ctx, q, s.teamID, s.Now); err != nil {
+				return fmt.Errorf("reading phone positions: %w", err)
+			}
 		}
 		if forPhone {
 			s.Viewer.Position = nil
@@ -432,6 +470,9 @@ type teamState struct {
 	// (Cursor.Moved, MovedBy), for keepDeal to store over only those.
 	storedMoved   bool
 	storedMovedBy int64
+	// storedPicks are the team's picks as read, for savePicks to write
+	// only those that changed.
+	storedPicks map[string]string
 }
 
 // newTeamState returns an empty state for teamID at now.
@@ -631,6 +672,7 @@ func (s *teamState) loadRest(ctx context.Context, q Querier) error {
 	if err := closeRows(prows); err != nil {
 		return err
 	}
+	s.storedPicks = maps.Clone(s.Picks)
 
 	if err := s.loadSecrets(ctx, q); err != nil {
 		return err
