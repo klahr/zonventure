@@ -167,6 +167,41 @@ func TestOIDCCallback_HappyPath(t *testing.T) {
 	}
 }
 
+// OIDC allows aud to be an array (e.g. Keycloak audience mappers);
+// decoding must not fail on it.
+func TestOIDCCallback_AudienceArray(t *testing.T) {
+	t.Parallel()
+	db, cleanup := dbtest.Open(t)
+	defer cleanup()
+
+	fi := newFakeIssuer(t, "test-client")
+	defer fi.Close()
+
+	h := newOIDCHandlers(t, db, fi, "example.com", "Test Org")
+	state, nonce, cookie := startLogin(t, h)
+
+	code := "code-audarr-" + randomToken(t)
+	fi.queue(code, idClaims{
+		Sub:           "google-user-audarr",
+		Email:         "audarr@example.com",
+		EmailVerified: true,
+		HD:            "example.com",
+		Nonce:         nonce,
+		AudList:       []string{"test-client", "account"},
+	})
+
+	resp := callCallback(t, h, code, state, cookie)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("got status %d, want 302", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); strings.Contains(loc, "sso-error") {
+		t.Fatalf("array aud landed on error: %s", loc)
+	}
+	if !hasCookie(resp, auth.CookieName) {
+		t.Fatalf("session cookie not set for array aud")
+	}
+}
+
 func TestOIDCCallback_WrongHostedDomain(t *testing.T) {
 	t.Parallel()
 	db, cleanup := dbtest.Open(t)
@@ -551,6 +586,7 @@ type idClaims struct {
 	HD            string
 	Nonce         string
 	Aud           string
+	AudList       []string
 	Iss           string
 	Exp           int64
 	Iat           int64
@@ -692,6 +728,9 @@ func (fi *fakeIssuer) signIDToken(c idClaims) (string, error) {
 		"nonce":          c.Nonce,
 		"exp":            c.Exp,
 		"iat":            c.Iat,
+	}
+	if c.AudList != nil {
+		payload["aud"] = c.AudList
 	}
 	hb, _ := json.Marshal(header)
 	pb, _ := json.Marshal(payload)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -464,7 +465,7 @@ func (h *Handlers) OIDCCallback(w http.ResponseWriter, r *http.Request) {
 		oidcRedirectErr(w, r, "email_unverified")
 		return
 	}
-	if claims.Aud != "" && claims.Aud != h.OIDC.cfg.ClientID {
+	if !slices.Contains(idTok.Audience, h.OIDC.cfg.ClientID) {
 		// go-oidc verifies aud, but defence in depth: also reject when
 		// a future change widens the verifier and our claim doesn't
 		// match the configured client_id.
@@ -597,7 +598,6 @@ type oidcClaims struct {
 	Email         string   `json:"email"`
 	EmailVerified bool     `json:"email_verified"`
 	HD            string   `json:"hd"`
-	Aud           string   `json:"aud"`
 	AMR           []string `json:"amr"`
 }
 
