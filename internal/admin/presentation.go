@@ -568,16 +568,18 @@ func (h *Handlers) proposalContent(ctx context.Context, kind string, id int64) (
 // proposalMedia reads a picture of a proposal: as proposed, or with a
 // "-live" ref as it is now. An adventure's media must be its own.
 func (h *Handlers) proposalMedia(ctx context.Context, kind string, id int64, ref string) (string, []byte, error) {
-	var (
-		mime    sql.NullString
-		content []byte
-	)
+	return h.readProposalMedia(ctx, kind, id, ref, false)
+}
+
+// readProposalMedia is proposalMedia; with digest the bytes' SHA-256,
+// computed in SQL, comes back in their place (mediaRow).
+func (h *Handlers) readProposalMedia(ctx context.Context, kind string, id int64, ref string, digest bool) (string, []byte, error) {
 	live := strings.HasSuffix(ref, "-live")
 	base := strings.TrimSuffix(ref, "-live")
 	col := map[string]string{"org-logo": "image", "org-cover": "cover", "adventure-icon": "image"}[base]
 	if col != "" && !live {
-		err := h.DB.QueryRowContext(ctx, `
-			SELECT `+col+`_mime_type, `+col+`_content FROM presentation_proposals WHERE id = $1 AND kind = $2`, id, kind).Scan(&mime, &content)
+		mime, content, err := h.mediaRow(ctx, digest, `
+			SELECT `+col+`_mime_type, `+col+`_content FROM presentation_proposals WHERE id = $1 AND kind = $2`, id, kind)
 		if err != nil {
 			return "", nil, err
 		}
@@ -604,7 +606,8 @@ func (h *Handlers) proposalMedia(ctx context.Context, kind string, id int64, ref
 	default:
 		return "", nil, sql.ErrNoRows
 	}
-	if err := h.DB.QueryRowContext(ctx, q, args...).Scan(&mime, &content); err != nil {
+	mime, content, err := h.mediaRow(ctx, digest, q, args...)
+	if err != nil {
 		return "", nil, err
 	}
 	if !mime.Valid || len(content) == 0 {

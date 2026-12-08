@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -97,31 +98,60 @@ func (h *Handlers) checkServed(ctx context.Context) (servedReport, error) {
 		return rep, err
 	}
 
+	// Every listing's latest approval, in one query rather than one per
+	// listing.
+	type approval struct {
+		logID int64
+		raw   []byte
+	}
+	latest := map[string]approval{}
+	key := func(kind string, id int64) string { return kind + ":" + strconv.FormatInt(id, 10) }
+	arows, err := h.DB.QueryContext(ctx, `
+		SELECT DISTINCT ON (a.kind, a.item_id) a.kind, a.item_id, a.since, s.content
+		FROM (SELECT kind, item_id, id, content_hash,
+		             max(id) OVER (PARTITION BY kind, item_id) AS since
+		      FROM listing_review_log
+		      WHERE kind IN ('event', 'party') AND action = 'approved') a
+		JOIN listing_review_snapshots s ON s.content_hash = a.content_hash
+		ORDER BY a.kind, a.item_id, a.id DESC`)
+	if err != nil {
+		return rep, err
+	}
+	for arows.Next() {
+		var (
+			kind string
+			id   int64
+			a    approval
+		)
+		if err := arows.Scan(&kind, &id, &a.logID, &a.raw); err != nil {
+			arows.Close()
+			return rep, err
+		}
+		latest[key(kind, id)] = a
+	}
+	arows.Close()
+	if err := arows.Err(); err != nil {
+		return rep, err
+	}
+
 	for _, x := range items {
 		rep.Checked++
 		f := servedFinding{Kind: x.kind, ID: x.id, OrgName: x.org, Title: x.title}
-		var raw []byte
-		err := h.DB.QueryRowContext(ctx, `
-			SELECT s.content FROM listing_review_log l JOIN listing_review_snapshots s ON s.content_hash = l.content_hash
-			WHERE l.kind = $1 AND l.item_id = $2 AND l.action = 'approved'
-			ORDER BY l.id DESC LIMIT 1`, x.kind, x.id).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
+		a, ok := latest[key(x.kind, x.id)]
+		if !ok {
 			// Approved before review was logged (what was for sale when
 			// review came in): nothing to compare with.
 			f.Severity = "unrecorded"
 			rep.Findings = append(rep.Findings, f)
 			continue
 		}
-		if err != nil {
-			return rep, err
-		}
 		var approved reviewSnapshot
-		if err := json.Unmarshal(raw, &approved); err != nil {
+		if err := json.Unmarshal(a.raw, &approved); err != nil {
 			f.Severity, f.Parts = "changed", []string{"approval record"}
 			rep.Findings = append(rep.Findings, f)
 			continue
 		}
-		if err := h.withLaterApprovals(ctx, x.kind, x.id, &approved); err != nil {
+		if err := h.withLaterApprovals(ctx, a.logID, &approved); err != nil {
 			return rep, err
 		}
 		served, err := h.servedSnapshot(ctx, x.kind, x.id)
@@ -265,12 +295,8 @@ func mediaPart(ref, where string) (string, string) {
 // withLaterApprovals brings an approved listing snapshot's organisation
 // page and adventure presentation up to their latest approval: a
 // proposal approved after the listing changes what it should serve.
-func (h *Handlers) withLaterApprovals(ctx context.Context, kind string, id int64, s *reviewSnapshot) error {
-	var since int64
-	if err := h.DB.QueryRowContext(ctx, `
-		SELECT max(id) FROM listing_review_log WHERE kind = $1 AND item_id = $2 AND action = 'approved'`, kind, id).Scan(&since); err != nil {
-		return err
-	}
+// since is the log id of the listing's latest approval.
+func (h *Handlers) withLaterApprovals(ctx context.Context, since int64, s *reviewSnapshot) error {
 	later := func(q string, args ...any) (*reviewSnapshot, error) {
 		var raw []byte
 		err := h.DB.QueryRowContext(ctx, q, args...).Scan(&raw)

@@ -479,11 +479,34 @@ func (h *Handlers) GetListingReviewMedia(w http.ResponseWriter, r *http.Request)
 // reviewMedia reads one media item of a listing, by ref. Every lookup is
 // tied to the listing, so a ref can't reach another organisation's.
 func (h *Handlers) reviewMedia(ctx context.Context, kind string, id int64, ref string) (string, []byte, error) {
+	return h.readReviewMedia(ctx, kind, id, ref, false)
+}
+
+// reviewMediaDigest is reviewMedia with the SHA-256 of the bytes,
+// computed in the database, in place of the bytes: fingerprinting a
+// listing (snapshotFrom) needs no blob to leave Postgres.
+func (h *Handlers) reviewMediaDigest(ctx context.Context, kind string, id int64, ref string) (string, []byte, error) {
+	return h.readReviewMedia(ctx, kind, id, ref, true)
+}
+
+// mediaRow runs a "SELECT mime, content" query; with digest the content
+// comes back as its SHA-256, NULL when empty, as computed in SQL.
+func (h *Handlers) mediaRow(ctx context.Context, digest bool, q string, args ...any) (sql.NullString, []byte, error) {
+	if digest {
+		q = `SELECT m, CASE WHEN length(c) > 0 THEN sha256(c) END FROM (` + q + `) AS x(m, c)`
+	}
 	var (
 		mime    sql.NullString
 		content []byte
-		q       string
-		args    = []any{id}
+	)
+	err := h.DB.QueryRowContext(ctx, q, args...).Scan(&mime, &content)
+	return mime, content, err
+}
+
+func (h *Handlers) readReviewMedia(ctx context.Context, kind string, id int64, ref string, digest bool) (string, []byte, error) {
+	var (
+		q    string
+		args = []any{id}
 	)
 	orgOf := `(SELECT org_id FROM events WHERE id = $1)`
 	advOf := `(SELECT a.id FROM events e JOIN adventures a ON a.slug = e.adventure_slug WHERE e.id = $1)`
@@ -492,7 +515,7 @@ func (h *Handlers) reviewMedia(ctx context.Context, kind string, id int64, ref s
 		advOf = `(SELECT a.id FROM party_offers o JOIN adventures a ON a.slug = o.adventure_slug WHERE o.id = $1)`
 	}
 	if kind == listingOrg || kind == listingAdventure {
-		return h.proposalMedia(ctx, kind, id, ref)
+		return h.readProposalMedia(ctx, kind, id, ref, digest)
 	}
 	switch {
 	case ref == "event-cover" && kind == listingEvent:
@@ -520,7 +543,8 @@ func (h *Handlers) reviewMedia(ctx context.Context, kind string, id int64, ref s
 	default:
 		return "", nil, sql.ErrNoRows
 	}
-	if err := h.DB.QueryRowContext(ctx, q, args...).Scan(&mime, &content); err != nil {
+	mime, content, err := h.mediaRow(ctx, digest, q, args...)
+	if err != nil {
 		return "", nil, err
 	}
 	if !mime.Valid || len(content) == 0 {

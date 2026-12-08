@@ -103,19 +103,32 @@ type organizationDTO struct {
 // ListOrganizations returns every organization with its members, assignments
 // and activity counts. Admin-only.
 func (h *Handlers) ListOrganizations(w http.ResponseWriter, r *http.Request) {
+	// Counts come from one GROUP BY per table, joined in, rather than
+	// correlated subqueries per org; members and assignments are loaded
+	// for all orgs at once (loadAllOrgMembers, loadAllOrgAssignments).
 	rows, err := h.DB.QueryContext(r.Context(), `
+		WITH players AS (
+			SELECT e.org_id, COUNT(*) AS n
+			FROM player_slots ps
+			JOIN teams t ON t.id = ps.team_id
+			JOIN events e ON e.id = t.event_id
+			WHERE e.state <> 'cancelled'
+			GROUP BY e.org_id
+		), evs AS (
+			SELECT org_id, COUNT(*) AS total, COUNT(*) FILTER (WHERE state = 'running') AS running
+			FROM events GROUP BY org_id
+		), advs AS (
+			SELECT org_id, COUNT(*) AS n FROM adventures GROUP BY org_id
+		)
 		SELECT o.id, o.name, o.slug, o.created_at,
-		       (SELECT COUNT(*) FROM player_slots ps
-		         JOIN teams t ON t.id = ps.team_id
-		         JOIN events ar ON ar.id = t.event_id
-		        WHERE ar.org_id = o.id AND ar.state <> 'cancelled') AS players_total,
-		       (SELECT COUNT(*) FROM events ar WHERE ar.org_id = o.id),
-		       (SELECT COUNT(*) FROM events ar WHERE ar.org_id = o.id AND ar.state = 'running'),
-		       (SELECT COUNT(*) FROM adventures a WHERE a.org_id = o.id),
+		       COALESCE(p.n, 0), COALESCE(ev.total, 0), COALESCE(ev.running, 0), COALESCE(a.n, 0),
 		       (o.logo_content IS NOT NULL AND length(o.logo_content) > 0) AS has_logo,
 		       (o.trusted <> 0) AS trusted,
 		       o.is_publisher, o.quiz_trail_enabled, o.verified_creator, o.require_totp
 		FROM organizations o
+		LEFT JOIN players p ON p.org_id = o.id
+		LEFT JOIN evs ev ON ev.org_id = o.id
+		LEFT JOIN advs a ON a.org_id = o.id
 		ORDER BY LOWER(o.name)
 	`)
 	if err != nil {
@@ -132,14 +145,27 @@ func (h *Handlers) ListOrganizations(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, o)
 	}
+	if err := rows.Err(); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "list failed")
+		return
+	}
+	rows.Close()
+	members, err := h.loadAllOrgMembers(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "members failed")
+		return
+	}
+	assignments, err := h.loadAllOrgAssignments(r.Context())
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "assignments failed")
+		return
+	}
 	for i := range out {
-		if err := h.loadOrgMembers(r.Context(), &out[i]); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "members failed")
-			return
+		if m := members[out[i].ID]; m != nil {
+			out[i].Members = m
 		}
-		if err := h.loadOrgAssignments(r.Context(), &out[i]); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "assignments failed")
-			return
+		if a := assignments[out[i].ID]; a != nil {
+			out[i].Assignments = a
 		}
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"organizations": out})
@@ -1525,6 +1551,76 @@ func (h *Handlers) loadOrgMembers(ctx context.Context, o *organizationDTO) error
 		o.Members = append(o.Members, m)
 	}
 	return nil
+}
+
+// loadAllOrgMembers is loadOrgMembers for every organisation at once,
+// keyed by org id: one query, with the active-events counts grouped
+// rather than correlated per member.
+func (h *Handlers) loadAllOrgMembers(ctx context.Context) (map[int64][]orgMemberDTO, error) {
+	rows, err := h.DB.QueryContext(ctx, `
+		WITH owned AS (
+			SELECT org_id, created_by_user_id AS user_id, COUNT(*) AS n
+			FROM events
+			WHERE state IN ('scheduled', 'running', 'paused') AND created_by_user_id IS NOT NULL
+			GROUP BY org_id, created_by_user_id
+		)
+		SELECT m.org_id, u.id, u.username, m.role, COALESCE(u.email, ''), (u.email_verified <> 0), u.totp_enabled,
+		       COALESCE(ow.n, 0)
+		FROM org_memberships m JOIN users u ON u.id = m.user_id
+		LEFT JOIN owned ow ON ow.org_id = m.org_id AND ow.user_id = u.id
+		ORDER BY m.org_id, m.role, LOWER(u.username)
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]orgMemberDTO{}
+	for rows.Next() {
+		var (
+			orgID int64
+			m     orgMemberDTO
+		)
+		if err := rows.Scan(&orgID, &m.ID, &m.Username, &m.Role, &m.Email, &m.EmailVerified, &m.TOTPEnabled, &m.ActiveEventsOwned); err != nil {
+			return nil, err
+		}
+		out[orgID] = append(out[orgID], m)
+	}
+	return out, rows.Err()
+}
+
+// loadAllOrgAssignments is listAssignments for every organisation at
+// once, keyed by org id.
+func (h *Handlers) loadAllOrgAssignments(ctx context.Context) (map[int64][]assignmentDTO, error) {
+	rows, err := h.DB.QueryContext(ctx, `
+		SELECT aa.org_id, aa.id, aa.adventure_slug, aa.max_players, aa.created_at, ar.id, COALESCE(ar.state = 'cancelled', false)
+		FROM adventure_assignments aa
+		LEFT JOIN events ar ON ar.assignment_id = aa.id
+		ORDER BY aa.org_id, aa.created_at DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]assignmentDTO{}
+	for rows.Next() {
+		var (
+			orgID   int64
+			as      assignmentDTO
+			eventID sql.NullInt64
+		)
+		if err := rows.Scan(&orgID, &as.ID, &as.AdventureSlug, &as.MaxPlayers, &as.CreatedAt, &eventID, &as.EventCancelled); err != nil {
+			return nil, err
+		}
+		if eventID.Valid {
+			v := eventID.Int64
+			as.EventID = &v
+		}
+		if adv := h.Lib.Get(as.AdventureSlug); adv != nil {
+			as.AdventureTitle = adv.Meta.Title
+		}
+		out[orgID] = append(out[orgID], as)
+	}
+	return out, rows.Err()
 }
 
 func (h *Handlers) loadOrgInvitations(ctx context.Context, o *organizationDTO) error {

@@ -259,6 +259,7 @@ func (h *Handlers) collectGraphRecap(ctx context.Context, d *recapPDFData, event
 	if err != nil {
 		return err
 	}
+	members, _ := h.eventTeamMembers(ctx, eventID)
 	for _, t := range ranked {
 		rank := 1
 		for _, o := range ranked {
@@ -266,8 +267,7 @@ func (h *Handlers) collectGraphRecap(ctx context.Context, d *recapPDFData, event
 				rank++
 			}
 		}
-		members, _ := h.teamMemberNames(ctx, t.TeamID)
-		row := recapPDFTeam{Rank: rank, Name: t.Name, Members: members, Points: t.Score}
+		row := recapPDFTeam{Rank: rank, Name: t.Name, Members: strings.Join(members[t.TeamID], ", "), Points: t.Score}
 		if t.Done {
 			row.CompletedAt = t.CompletedAt.UTC().Format("2006-01-02 15:04:05")
 			if !d.EventStartedAt.IsZero() {

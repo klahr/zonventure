@@ -314,63 +314,73 @@ func loadOrgEvents(ctx context.Context, db *sql.DB, orgID int64, out *exportPayl
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	rows.Close()
+	if len(events) == 0 {
+		out.Events = events
+		return nil
+	}
+	teamsByEvent, err := loadOrgTeams(ctx, db, orgID)
+	if err != nil {
+		return fmt.Errorf("teams: %w", err)
+	}
 	for i := range events {
-		teams, err := loadEventTeams(ctx, db, events[i].ID)
-		if err != nil {
-			return fmt.Errorf("event %d teams: %w", events[i].ID, err)
-		}
-		events[i].Teams = teams
+		events[i].Teams = teamsByEvent[events[i].ID]
 	}
 	out.Events = events
 	return nil
 }
 
-func loadEventTeams(ctx context.Context, db *sql.DB, eventID int64) ([]teamExport, error) {
+// loadOrgTeams loads every team of the org's events, with their player
+// slots, in two queries, grouped by event id.
+func loadOrgTeams(ctx context.Context, db *sql.DB, orgID int64) (map[int64][]teamExport, error) {
+	slotsByTeam, err := loadOrgSlots(ctx, db, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("slots: %w", err)
+	}
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, name, COALESCE(completed_at,''), created_at
-		FROM teams WHERE event_id = $1 ORDER BY id
-	`, eventID)
+		SELECT t.event_id, t.id, t.name, COALESCE(t.completed_at,''), t.created_at
+		FROM teams t JOIN events e ON e.id = t.event_id
+		WHERE e.org_id = $1 ORDER BY t.event_id, t.id
+	`, orgID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var teams []teamExport
+	out := map[int64][]teamExport{}
 	for rows.Next() {
+		var eventID int64
 		var tm teamExport
-		if err := rows.Scan(&tm.ID, &tm.Name, &tm.CompletedAt, &tm.CreatedAt); err != nil {
+		if err := rows.Scan(&eventID, &tm.ID, &tm.Name, &tm.CompletedAt, &tm.CreatedAt); err != nil {
 			return nil, err
 		}
-		teams = append(teams, tm)
+		tm.Members = slotsByTeam[tm.ID]
+		out[eventID] = append(out[eventID], tm)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range teams {
-		mems, err := loadTeamSlots(ctx, db, teams[i].ID)
-		if err != nil {
-			return nil, fmt.Errorf("team %d slots: %w", teams[i].ID, err)
-		}
-		teams[i].Members = mems
-	}
-	return teams, nil
+	return out, rows.Err()
 }
 
-func loadTeamSlots(ctx context.Context, db *sql.DB, teamID int64) ([]slotExport, error) {
+// loadOrgSlots loads every player slot of the org's events in one
+// query, grouped by team id.
+func loadOrgSlots(ctx context.Context, db *sql.DB, orgID int64) (map[int64][]slotExport, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, name, COALESCE(last_login_at,''), COALESCE(expires_at,'')
-		FROM player_slots WHERE team_id = $1 ORDER BY id
-	`, teamID)
+		SELECT ps.team_id, ps.id, ps.name, COALESCE(ps.last_login_at,''), COALESCE(ps.expires_at,'')
+		FROM player_slots ps
+		JOIN teams t ON t.id = ps.team_id
+		JOIN events e ON e.id = t.event_id
+		WHERE e.org_id = $1 ORDER BY ps.team_id, ps.id
+	`, orgID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []slotExport
+	out := map[int64][]slotExport{}
 	for rows.Next() {
+		var teamID int64
 		var s slotExport
-		if err := rows.Scan(&s.ID, &s.Name, &s.LastLoginAt, &s.ExpiresAt); err != nil {
+		if err := rows.Scan(&teamID, &s.ID, &s.Name, &s.LastLoginAt, &s.ExpiresAt); err != nil {
 			return nil, err
 		}
-		out = append(out, s)
+		out[teamID] = append(out[teamID], s)
 	}
 	return out, rows.Err()
 }

@@ -166,6 +166,9 @@ func (h *Handlers) eventResults(ctx context.Context, eventID int64) (resultsExpo
 	if err != nil {
 		return res, err
 	}
+	// Members were best-effort per team before; keep that: a failed
+	// lookup leaves the names empty rather than failing the export.
+	members, _ := h.eventTeamMembers(ctx, eventID)
 	unfinished := "did not finish"
 	switch ev.State {
 	case "scheduled", "running", "paused":
@@ -178,7 +181,7 @@ func (h *Handlers) eventResults(ctx context.Context, eventID int64) (resultsExpo
 				row.Rank++
 			}
 		}
-		row.Members, _ = h.teamMembers(ctx, t.TeamID)
+		row.Members = membersOf(members, t.TeamID)
 		row.Points = &t.Score
 		if t.Guess != nil {
 			miss := t.Miss
@@ -224,7 +227,7 @@ func (h *Handlers) eventResults(ctx context.Context, eventID int64) (resultsExpo
 		if u.withdrawn {
 			row.Status = "withdrawn"
 		}
-		row.Members, _ = h.teamMembers(ctx, u.id)
+		row.Members = membersOf(members, u.id)
 		res.Teams = append(res.Teams, row)
 	}
 	return res, nil
@@ -254,27 +257,36 @@ func (h *Handlers) teamReceipts(ctx context.Context, eventID int64) (map[int64]s
 	return out, rows.Err()
 }
 
-// teamMemberNames returns a comma-joined list of slot names for a team.
-func (h *Handlers) teamMemberNames(ctx context.Context, teamID int64) (string, error) {
-	names, err := h.teamMembers(ctx, teamID)
-	return strings.Join(names, ", "), err
-}
-
-// teamMembers is a team's players' names.
-func (h *Handlers) teamMembers(ctx context.Context, teamID int64) ([]string, error) {
-	rows, err := h.DB.QueryContext(ctx,
-		`SELECT name FROM player_slots WHERE team_id = $1 ORDER BY LOWER(name)`, teamID)
+// eventTeamMembers is every team's players' names in an event, keyed by
+// team id, in one query.
+func (h *Handlers) eventTeamMembers(ctx context.Context, eventID int64) (map[int64][]string, error) {
+	rows, err := h.DB.QueryContext(ctx, `
+		SELECT ps.team_id, ps.name FROM player_slots ps
+		JOIN teams t ON t.id = ps.team_id
+		WHERE t.event_id = $1
+		ORDER BY ps.team_id, LOWER(ps.name)`, eventID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	names := []string{}
+	out := map[int64][]string{}
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var (
+			id int64
+			n  string
+		)
+		if err := rows.Scan(&id, &n); err != nil {
 			return nil, err
 		}
-		names = append(names, n)
+		out[id] = append(out[id], n)
 	}
-	return names, rows.Err()
+	return out, rows.Err()
+}
+
+// membersOf is a team's names from eventTeamMembers, never nil.
+func membersOf(members map[int64][]string, teamID int64) []string {
+	if names := members[teamID]; names != nil {
+		return names
+	}
+	return []string{}
 }

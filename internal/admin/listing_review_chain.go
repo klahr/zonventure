@@ -103,8 +103,13 @@ func (h *Handlers) snapshotOf(ctx context.Context, kind string, id int64) (strin
 	return hashJSON(s)
 }
 
+// emptySHA256 is the SHA-256 of no bytes: a media item that is gone.
+var emptySHA256 = func() string { sum := sha256.Sum256(nil); return hex.EncodeToString(sum[:]) }()
+
 // snapshotFrom fingerprints gathered content: each media item by the
 // SHA-256 of its bytes, the cover from the approved copy when served.
+// The hash is computed by Postgres (reviewMediaDigest), so the blobs
+// never leave the database.
 func (h *Handlers) snapshotFrom(ctx context.Context, c ReviewContent, served bool) (reviewSnapshot, error) {
 	s := reviewSnapshot{Kind: c.Kind, ID: c.ID, Revision: c.Revision, OrgID: c.OrgID, OrgName: c.OrgName,
 		AdventureSlug: c.AdventureSlug, GraphID: c.GraphID, Version: c.Version, Draft: c.Draft,
@@ -114,12 +119,15 @@ func (h *Handlers) snapshotFrom(ctx context.Context, c ReviewContent, served boo
 		if served && ref == "event-cover" {
 			ref = "event-cover-live"
 		}
-		_, content, err := h.reviewMedia(ctx, c.Kind, c.ID, ref)
+		_, digest, err := h.reviewMediaDigest(ctx, c.Kind, c.ID, ref)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return s, err
 		}
-		sum := sha256.Sum256(content)
-		s.Media = append(s.Media, snapshotMedia{Ref: m.Ref, Kind: m.Kind, Mime: m.Mime, Where: m.Where, SHA256: hex.EncodeToString(sum[:])})
+		sum := emptySHA256
+		if err == nil {
+			sum = hex.EncodeToString(digest)
+		}
+		s.Media = append(s.Media, snapshotMedia{Ref: m.Ref, Kind: m.Kind, Mime: m.Mime, Where: m.Where, SHA256: sum})
 	}
 	return s, nil
 }
