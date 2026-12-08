@@ -124,6 +124,16 @@ export class I18n {
     for (const fn of this.listeners) fn();
   }
 
+  /**
+   * Fill in a locale's catalog after construction, for an app that
+   * loads a catalog on demand: construct with a placeholder (so the
+   * locale counts as available), then hand the real one over before
+   * switching to it or rendering in it.
+   */
+  setCatalog(locale: Locale, catalog: Catalog): void {
+    this.catalogs[locale] = catalog;
+  }
+
   setLocale(locale: Locale): void {
     if (!this.catalogs[locale] || locale === this.locale) return;
     this.locale = locale;

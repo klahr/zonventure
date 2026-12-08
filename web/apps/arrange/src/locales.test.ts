@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 // Every string the console shows needs Swedish: from the classic
 // console's catalog, an area file under locales/sv/, or sv.json — the
-// same three layers i18n.tsx merges.
+// same three layers i18n-sv.ts merges.
 const src = fileURLToPath(new URL(".", import.meta.url));
 
 function sources(dir: string): string[] {

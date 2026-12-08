@@ -6,11 +6,6 @@ import {
 } from "react";
 import { I18n, type Locale } from "@zonventure/i18n";
 import { emails } from "@zonventure/api";
-import { hostedSv } from "@zonventure/hosted";
-import { trailSv } from "@zonventure/trail";
-import classic from "../../../../internal/server/web/locales/web/sv.json";
-import sv from "./locales/sv.json";
-import contentSv from "./locales/content/sv.json";
 import type { Node } from "@zonventure/graph";
 
 /**
@@ -21,27 +16,48 @@ import type { Node } from "@zonventure/graph";
  * Swedish key degrades to readable English instead of a bare
  * identifier.
  *
- * Swedish is three layers, later ones winning: the classic console's
- * catalog (same English keys, so a ported screen keeps its
- * translations), one file per ported area under locales/sv/ (so areas
- * are translated without touching each other's files), and this app's
- * own sv.json. The hosted views' and the simple creator's strings
- * (@zonventure/hosted, @zonventure/trail) come first.
+ * Swedish (i18n-sv.ts, several thousand strings) is loaded on demand so
+ * it stays out of the entry chunk. The empty placeholder keeps "sv"
+ * available for the initial pick and the language picker; i18nReady
+ * fills it before the first render when Swedish is the start locale.
  */
-const areas = import.meta.glob<Record<string, string>>("./locales/sv/*.json", { eager: true, import: "default" });
-const catalogs = { en: {}, sv: { ...hostedSv, ...trailSv, ...(classic as Record<string, string>), ...Object.assign({}, ...Object.values(areas)), ...sv } };
+const instance = new I18n({ en: {}, sv: {} });
+const contentCatalogs: Record<Locale, Record<string, string>> = { en: {}, sv: {} };
 
-const instance = new I18n(catalogs);
+let svLoad: Promise<void> | null = null;
+function loadSv(): Promise<void> {
+  svLoad ??= import("./i18n-sv.ts").then(
+    (m) => {
+      instance.setCatalog("sv", m.ui);
+      contentCatalogs.sv = m.content;
+    },
+    (e: unknown) => {
+      // Forget the failure, so the next need tries again.
+      svLoad = null;
+      throw e;
+    },
+  );
+  return svLoad;
+}
+const loadLocale = (locale: Locale): Promise<void> => (locale === "sv" ? loadSv() : Promise.resolve());
+
+/**
+ * Settles once the start locale's catalog is in. main.tsx renders after
+ * it; a failed load renders the English source text rather than nothing.
+ * For anyone else Swedish follows in the background, for contentT on a
+ * Swedish adventure.
+ */
+export const i18nReady: Promise<void> = loadLocale(instance.current()).catch(() => {});
+void i18nReady.then(() => setTimeout(() => void loadSv().catch(() => {}), 2000));
 
 /**
  * Text written into the adventure itself, such as a default name players
  * see, goes in the adventure's language, not the author's UI language.
  */
 export function contentT(lang: string | undefined): I18n["t"] {
+  if (lang === "sv") void loadSv().catch(() => {});
   return lang ? new I18n(contentCatalogs, lang).t : instance.t;
 }
-// Content words that read differently as UI ("Solved": "Lösta", a count) win here.
-const contentCatalogs = { en: {}, sv: { ...catalogs.sv, ...contentSv } };
 
 /** A new step's default route and group names, in the adventure's language. */
 export function routesIn(n: Node, lang: string | undefined): Node {
@@ -61,7 +77,12 @@ export const translate = (key: string): string => instance.t(key);
  * saved, never the browser's language on load.
  */
 export function chooseLocale(locale: Locale): void {
-  instance.setLocale(locale);
+  void loadLocale(locale).then(
+    () => instance.setLocale(locale),
+    () => {
+      /* catalog unreachable: stay in the current language */
+    },
+  );
   void emails.setMyLanguage(locale).catch(() => {
     /* the next choice tells it again */
   });

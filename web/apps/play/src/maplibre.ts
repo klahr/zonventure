@@ -1,4 +1,4 @@
-import { setVectorMapLoader, type VectorMapLib } from "@zonventure/play-ui";
+import { setVectorMapLoader, type VectorMapLib } from "@zonventure/play-ui/vectorMap";
 
 /**
  * The worker's address, naming the map host. The worker downloads the

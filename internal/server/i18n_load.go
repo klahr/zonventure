@@ -42,16 +42,19 @@ var renderedI18nJS []byte
 // serves the bytes initI18nFromJSON computed at startup. A panic
 // here means the route was wired before initI18nFromJSON ran —
 // fail loud rather than silently shipping a broken DICT.
+//
+// The bytes are fixed for the process lifetime, so they go through
+// serveAssetBytes: ETag revalidation, a one-hour max-age and a gzipped
+// copy (the dictionary JSON compresses several-fold). The script stays
+// render-blocking on purpose — play/live/recap call t() from inline
+// scripts that run during parsing, which `defer` would break — and it
+// carries every language because the client picks the locale
+// (localStorage / navigator.language) after load.
 func serveRenderedI18n() http.HandlerFunc {
 	if len(renderedI18nJS) == 0 {
 		panic("serveRenderedI18n: i18n.js not rendered (initI18nFromJSON didn't run)")
 	}
-	body := renderedI18nJS
-	return func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(body)
-	}
+	return serveAssetBytes(renderedI18nJS, "application/javascript; charset=utf-8")
 }
 
 // init populates landingLocales from the embedded JSON at package

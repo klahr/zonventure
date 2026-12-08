@@ -733,6 +733,12 @@ func serveAsset(path, contentType string) http.HandlerFunc {
 	if err != nil {
 		panic("embed: " + err.Error())
 	}
+	return serveAssetBytes(body, contentType)
+}
+
+// serveAssetBytes is serveAsset for bytes already in hand, such as the
+// /i18n.js rendered at startup: same ETag, gzip and max-age handling.
+func serveAssetBytes(body []byte, contentType string) http.HandlerFunc {
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	var zipped []byte
