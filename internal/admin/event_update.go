@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/emailtpl"
 	"github.com/klahr/zonventure/internal/httpx"
 	"github.com/klahr/zonventure/internal/listing"
@@ -130,9 +131,23 @@ func (h *Handlers) UpdateEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	var oldSched sql.NullString
+	if req.ScheduledAt != nil {
+		if err := tx.QueryRowContext(ctx,
+			`SELECT scheduled_at FROM events WHERE id = $1 FOR UPDATE`, eventID).Scan(&oldSched); err != nil {
+			httpx.ServerErr(w, http.StatusInternalServerError, "update failed", err)
+			return
+		}
+	}
 	if err := applyEventUpdate(ctx, tx, eventID, patch); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "update failed", err)
 		return
+	}
+	if req.ScheduledAt != nil {
+		if err := rescheduleSlotExpiry(ctx, tx, eventID, oldSched); err != nil {
+			httpx.ServerErr(w, http.StatusInternalServerError, "update failed", err)
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "update failed", err)
@@ -295,6 +310,28 @@ func (h *Handlers) validateEventUpdate(w http.ResponseWriter, r *http.Request, e
 		p.set("translations = %s", doc)
 	}
 	return p, true
+}
+
+// rescheduleSlotExpiry moves the player links of the event's teams to
+// the new default expiry (auth.DefaultSlotExpiresAt) when scheduled_at
+// really changed, so a moved event's links don't die at the old date.
+// Only links still live are moved: revoked or expired ones (expires_at
+// in the past) and never-expiring ones (NULL) stay as they are.
+func rescheduleSlotExpiry(ctx context.Context, tx *sql.Tx, eventID int64, oldSched sql.NullString) error {
+	var newSched sql.NullString
+	if err := tx.QueryRowContext(ctx,
+		`SELECT scheduled_at FROM events WHERE id = $1`, eventID).Scan(&newSched); err != nil {
+		return err
+	}
+	if oldSched == newSched {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE player_slots SET expires_at = $1
+		 WHERE team_id IN (SELECT id FROM teams WHERE event_id = $2)
+		   AND expires_at IS NOT NULL AND expires_at <> '' AND expires_at > now_text()
+	`, auth.DefaultSlotExpiresAt(ctx, tx, eventID), eventID)
+	return err
 }
 
 // applyEventUpdate writes a checked patch in one UPDATE. A patch with

@@ -178,6 +178,7 @@ func (h *Handlers) cloneAdventure(ctx context.Context, sourceSlug, newSlug strin
 			font, heading_font, corners, cards, card_outline, backdrop, look_style, brief,
 			org_id, created_by_user_id, published, language,
 			forked_from_slug,
+			start_lat, start_lng, start_label, start_radius_m, strict_assets, original_author,
 			avatar_mime_type, avatar_size_bytes, avatar_content)
 		SELECT
 			$1, $2, description, author, intro_text, outro_text, buyer_note, area, facts, access_note,
@@ -185,6 +186,7 @@ func (h *Handlers) cloneAdventure(ctx context.Context, sourceSlug, newSlug strin
 			font, heading_font, corners, cards, card_outline, backdrop, look_style, brief,
 			$3, $4, 0, language,
 			slug,
+			start_lat, start_lng, start_label, start_radius_m, strict_assets, original_author,
 			avatar_mime_type, avatar_size_bytes, avatar_content
 		FROM adventures WHERE id = $5
 		RETURNING id

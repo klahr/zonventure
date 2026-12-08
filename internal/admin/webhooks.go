@@ -291,17 +291,17 @@ func (h *Handlers) UpdateWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Every field is checked before any is written, and they are written
+	// in one UPDATE: a request refused for one field changes nothing.
+	// A nil value leaves its column as it is.
+	var newURL, kinds, name *string
 	if req.URL != nil {
 		clean, err := validateWebhookURL(*req.URL)
 		if err != nil {
 			httpx.Error(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if _, err := h.DB.ExecContext(r.Context(),
-			`UPDATE webhook_endpoints SET url = $1 WHERE id = $2`, clean, id); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "update url failed")
-			return
-		}
+		newURL = &clean
 	}
 	if req.EventKinds != nil {
 		clean, err := validateEventKinds(*req.EventKinds)
@@ -314,25 +314,23 @@ func (h *Handlers) UpdateWebhook(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusInternalServerError, "encode kinds failed")
 			return
 		}
-		if _, err := h.DB.ExecContext(r.Context(),
-			`UPDATE webhook_endpoints SET event_kinds = $1::jsonb WHERE id = $2`, string(kindsJSON), id); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "update kinds failed")
-			return
-		}
+		s := string(kindsJSON)
+		kinds = &s
 	}
 	if req.Name != nil {
-		if _, err := h.DB.ExecContext(r.Context(),
-			`UPDATE webhook_endpoints SET name = $1 WHERE id = $2`, strings.TrimSpace(*req.Name), id); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "update name failed")
-			return
-		}
+		s := strings.TrimSpace(*req.Name)
+		name = &s
 	}
-	if req.Active != nil {
-		if _, err := h.DB.ExecContext(r.Context(),
-			`UPDATE webhook_endpoints SET active = $1 WHERE id = $2`, *req.Active, id); err != nil {
-			httpx.Error(w, http.StatusInternalServerError, "update active failed")
-			return
-		}
+	if _, err := h.DB.ExecContext(r.Context(), `
+		UPDATE webhook_endpoints SET
+		    url = COALESCE($1, url),
+		    event_kinds = COALESCE($2::jsonb, event_kinds),
+		    name = COALESCE($3, name),
+		    active = COALESCE($4, active)
+		WHERE id = $5
+	`, newURL, kinds, name, req.Active, id); err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "update failed")
+		return
 	}
 	httpx.JSON(w, http.StatusNoContent, nil)
 }

@@ -486,13 +486,27 @@ func (h *Handlers) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusInternalServerError, "hash failed")
 		return
 	}
+	// Setting your own password is what /me/password does: it isn't
+	// admin-set, and the session you are using stays signed in.
+	self := me.ID == id
+	setByAdmin := 1
+	if self {
+		setByAdmin = 0
+	}
 	if _, err := h.DB.ExecContext(r.Context(),
-		`UPDATE users SET password_hash = $1, password_is_default = 0, password_set_by_admin = 1 WHERE id = $2`,
-		hash, id); err != nil {
+		`UPDATE users SET password_hash = $1, password_is_default = 0, password_set_by_admin = $3 WHERE id = $2`,
+		hash, id, setByAdmin); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	if _, err := h.DB.ExecContext(r.Context(), `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+	keep := ""
+	if self {
+		if c, err := r.Cookie(auth.CookieName); err == nil {
+			keep = c.Value
+		}
+	}
+	if _, err := h.DB.ExecContext(r.Context(),
+		`DELETE FROM sessions WHERE user_id = $1 AND ($2::text = '' OR token <> $2::text)`, id, keep); err != nil {
 		httpx.Error(w, http.StatusInternalServerError, "session cleanup failed")
 		return
 	}

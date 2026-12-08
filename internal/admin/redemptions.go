@@ -1085,8 +1085,8 @@ func (h *Handlers) ListRedemptions(w http.ResponseWriter, r *http.Request) {
 		SELECT 'to_post', COUNT(*) FROM partner_redemptions r JOIN partners p ON p.id = r.partner_id
 		WHERE p.org_id = $1 AND `+redemptionToPost+`
 		UNION ALL
-		SELECT 'to_post', COUNT(*) FROM ticket_purchases tp JOIN events e ON e.id = tp.event_id
-		WHERE e.org_id = $1 AND `+postedPurchase+` AND tp.posted_at IS NULL
+		SELECT 'to_post', COUNT(*) FROM ticket_purchases tp LEFT JOIN events e ON e.id = tp.event_id
+		WHERE COALESCE(e.org_id, tp.seller_org_id) = $1 AND `+postedPurchase+` AND tp.posted_at IS NULL
 	`, orgID)
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "lookup failed", err)
@@ -1492,10 +1492,11 @@ func (h *Handlers) UpdatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "bad purchase id")
 		return
 	}
-	var eventID int64
+	// A book the shop sold has no event: its seller is the organisation.
+	var eventID sql.NullInt64
 	err = h.DB.QueryRowContext(r.Context(), `
-		SELECT tp.event_id FROM ticket_purchases tp JOIN events e ON e.id = tp.event_id
-		WHERE tp.id = $1 AND e.org_id = $2 AND `+postedPurchase, id, orgID).Scan(&eventID)
+		SELECT tp.event_id FROM ticket_purchases tp LEFT JOIN events e ON e.id = tp.event_id
+		WHERE tp.id = $1 AND COALESCE(e.org_id, tp.seller_org_id) = $2 AND `+postedPurchase, id, orgID).Scan(&eventID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "order not found")
 		return
@@ -1527,14 +1528,16 @@ func (h *Handlers) UpdatePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.LetterLang != nil {
-		letter, err := h.eventLetter(r.Context(), eventID)
-		if err != nil {
-			httpx.ServerErr(w, http.StatusInternalServerError, "lookup failed", err)
-			return
-		}
 		var langs []string
-		if letter != nil {
-			langs = letter.Languages
+		if eventID.Valid {
+			letter, err := h.eventLetter(r.Context(), eventID.Int64)
+			if err != nil {
+				httpx.ServerErr(w, http.StatusInternalServerError, "lookup failed", err)
+				return
+			}
+			if letter != nil {
+				langs = letter.Languages
+			}
 		}
 		l, ok := pickLetterLang(langs, *req.LetterLang)
 		if !ok {
