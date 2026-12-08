@@ -143,7 +143,7 @@ func TestOutbox_Enqueue_RetryOnFailure(t *testing.T) {
 }
 
 // TestOutbox_Enqueue_RejectsBadInput asserts the caller-side
-// validation (no recipients, empty body, attachments).
+// validation (no recipients, empty body).
 func TestOutbox_Enqueue_RejectsBadInput(t *testing.T) {
 	t.Parallel()
 	db, cleanup := dbtest.Open(t)
@@ -157,10 +157,31 @@ func TestOutbox_Enqueue_RejectsBadInput(t *testing.T) {
 	if err := o.Enqueue(ctx, "k", mailer.Message{To: []string{"a@b"}, Subject: "x"}); !errors.Is(err, mailer.ErrEmptyBody) {
 		t.Errorf("empty body: err = %v, want ErrEmptyBody", err)
 	}
-	att := mailer.Attachment{Filename: "f", Bytes: []byte("x")}
-	err := o.Enqueue(ctx, "k", mailer.Message{To: []string{"a@b"}, Subject: "x", Text: "y", Attachments: []mailer.Attachment{att}})
-	if err == nil {
-		t.Error("attachments: err = nil, want refusal")
+}
+
+// TestOutbox_CarriesAttachments queues a message with a calendar file
+// and asserts the mailer gets it back byte for byte.
+func TestOutbox_CarriesAttachments(t *testing.T) {
+	t.Parallel()
+	db, cleanup := dbtest.Open(t)
+	defer cleanup()
+	mock := &recordingMailer{mode: "ok"}
+	o := &mailer.Outbox{DB: db, Mailer: mock}
+	att := mailer.Attachment{Filename: "event.ics", ContentType: "text/calendar; method=PUBLISH", Bytes: append([]byte("BEGIN:VCALENDAR"), 13, 10, 0, 255)}
+	msg := mailer.Message{To: []string{"team@example.com"}, Subject: "s", Text: "t", Attachments: []mailer.Attachment{att}}
+	if err := o.Enqueue(context.Background(), "team_invitation", msg); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if err := mailer.ExportedTick(o, context.Background()); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	calls := mock.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("Send call count = %d, want 1", len(calls))
+	}
+	got := calls[0].Attachments
+	if len(got) != 1 || got[0].Filename != att.Filename || got[0].ContentType != att.ContentType || string(got[0].Bytes) != string(att.Bytes) {
+		t.Errorf("attachments = %+v, want [%+v]", got, att)
 	}
 }
 

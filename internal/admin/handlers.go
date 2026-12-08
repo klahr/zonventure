@@ -61,7 +61,8 @@ type Handlers struct {
 	// interactive flows. Always non-nil thanks to the server
 	// constructor's LogMailer fallback. For load-bearing transactional
 	// sends where a paid user ends up stranded if mail fails (the
-	// post-Stripe ticket-fulfilment magic link), use MailOutbox.
+	// post-Stripe ticket-fulfilment magic link) and for bulk mail to
+	// every team of an event, use MailOutbox.
 	Mailer mailer.Mailer
 	// MailOutbox is the durable retry layer in front of Mailer. Nil
 	// when not configured (early dev setups) — callers fall back to

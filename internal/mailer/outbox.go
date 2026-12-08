@@ -3,8 +3,10 @@ package mailer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/klahr/zonventure/internal/logx"
@@ -21,11 +23,16 @@ import (
 // crashes mid-send leaves the row in flight for at most LeaseWindow
 // before another worker can pick it up.
 //
-// What this is NOT: a general-purpose mail queue. Attachments aren't
-// modelled, and best-effort sites (signup verification, password
-// reset, hint reveals — flows where the user has a UI to retry)
-// keep their direct Mailer.Send calls. Adding the indirection
-// everywhere would just bury the failure mode.
+// It is also how bulk event mail (invitations and cancellations to
+// every team, with their .ics attachments) leaves the request path:
+// the handler enqueues one row per team and returns, and Workers
+// drain the queue in parallel so one stalled SMTP session doesn't
+// hold up the rest.
+//
+// Best-effort single sends (signup verification, password reset,
+// hint reveals — flows where the user has a UI to retry) keep their
+// direct Mailer.Send calls. Adding the indirection everywhere would
+// just bury the failure mode.
 type Outbox struct {
 	DB     *sql.DB
 	Mailer Mailer
@@ -35,6 +42,12 @@ type Outbox struct {
 	// magic link within seconds, large enough that an idle queue
 	// isn't a tight DB poll.
 	PollInterval time.Duration
+
+	// Workers is how many messages are sent at once. Default 4: a
+	// bulk invitation to a hundred teams drains in a fraction of the
+	// serial time, and one SMTP session stalled up to its timeout
+	// blocks only its own worker.
+	Workers int
 }
 
 // MaxAttempts caps retries before a row is dead-lettered. With the
@@ -89,12 +102,13 @@ func (o *Outbox) Enqueue(ctx context.Context, kind string, m Message) error {
 	if m.Text == "" && m.HTML == "" {
 		return ErrEmptyBody
 	}
-	if len(m.Attachments) > 0 {
-		// Attachments aren't modelled in the outbox schema. Refuse
-		// loudly rather than silently drop — callers with attachments
-		// either route through Mailer.Send directly (interactive
-		// flows) or extend the schema.
-		return errors.New("outbox: attachments not supported; use Mailer.Send directly")
+	atts := m.Attachments
+	if atts == nil {
+		atts = []Attachment{}
+	}
+	attJSON, err := json.Marshal(atts)
+	if err != nil {
+		return fmt.Errorf("outbox enqueue: attachments: %w", err)
 	}
 	// One row per recipient: keeps retries scoped (one bad address
 	// doesn't gate the others) and matches the typical use-case
@@ -102,29 +116,49 @@ func (o *Outbox) Enqueue(ctx context.Context, kind string, m Message) error {
 	// different layer.
 	for _, addr := range m.To {
 		if _, err := o.DB.ExecContext(ctx, `
-			INSERT INTO mail_outbox (kind, to_addr, subject, body_text, body_html, reply_to, from_name)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)
-		`, kind, addr, m.Subject, m.Text, m.HTML, m.ReplyTo, m.FromName); err != nil {
+			INSERT INTO mail_outbox (kind, to_addr, subject, body_text, body_html, reply_to, from_name, attachments)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8::jsonb)
+		`, kind, addr, m.Subject, m.Text, m.HTML, m.ReplyTo, m.FromName, string(attJSON)); err != nil {
 			return fmt.Errorf("outbox enqueue: %w", err)
 		}
 	}
 	return nil
 }
 
-// Run drives the worker until ctx is cancelled. Polls on PollInterval,
-// processes whatever is due, sleeps. Errors during a tick are logged
-// and swallowed so a transient DB blip doesn't kill the worker.
+// Run drives Workers workers until ctx is cancelled. Each polls on
+// PollInterval, processes whatever is due, sleeps; claims are leased
+// with FOR UPDATE SKIP LOCKED, so workers never take the same row.
+// Errors during a tick are logged and swallowed so a transient DB
+// blip doesn't kill a worker.
 func (o *Outbox) Run(ctx context.Context) {
 	if o.PollInterval == 0 {
 		o.PollInterval = 5 * time.Second
 	}
-	logx.Info("mail.outbox.start", "poll_interval", o.PollInterval.String())
+	n := o.Workers
+	if n < 1 {
+		n = 4
+	}
+	logx.Info("mail.outbox.start", "poll_interval", o.PollInterval.String(), "workers", n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer logx.Guard("mail.outbox.worker")
+			o.work(ctx)
+		}()
+	}
+	wg.Wait()
+	logx.Info("mail.outbox.stop")
+}
+
+// work is one worker's poll loop.
+func (o *Outbox) work(ctx context.Context) {
 	t := time.NewTicker(o.PollInterval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			logx.Info("mail.outbox.stop")
 			return
 		case <-t.C:
 			if err := o.tick(ctx); err != nil {
@@ -145,6 +179,7 @@ type claimedMail struct {
 	bodyHTML string
 	replyTo  string
 	fromName string
+	atts     []Attachment
 	attempts int
 }
 
@@ -177,9 +212,10 @@ func (o *Outbox) claimNext(ctx context.Context) (*claimedMail, error) {
 	var (
 		c       claimedMail
 		replyTo sql.NullString
+		atts    []byte
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, kind, to_addr, subject, body_text, body_html, reply_to, from_name, attempts
+		SELECT id, kind, to_addr, subject, body_text, body_html, reply_to, from_name, attachments::text, attempts
 		  FROM mail_outbox
 		 WHERE status = 'pending'
 		   AND next_attempt_at <= now_text()
@@ -187,7 +223,7 @@ func (o *Outbox) claimNext(ctx context.Context) (*claimedMail, error) {
 		 ORDER BY next_attempt_at
 		 LIMIT 1
 		 FOR UPDATE SKIP LOCKED
-	`).Scan(&c.id, &c.kind, &c.toAddr, &c.subject, &c.bodyText, &c.bodyHTML, &replyTo, &c.fromName, &c.attempts)
+	`).Scan(&c.id, &c.kind, &c.toAddr, &c.subject, &c.bodyText, &c.bodyHTML, &replyTo, &c.fromName, &atts, &c.attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -195,6 +231,12 @@ func (o *Outbox) claimNext(ctx context.Context) (*claimedMail, error) {
 		return nil, fmt.Errorf("select due: %w", err)
 	}
 	c.replyTo = replyTo.String
+	if err := json.Unmarshal(atts, &c.atts); err != nil {
+		// A row we can't decode would fail the same way on every
+		// retry; send it without rather than burn the attempts.
+		logx.Warn("mail.outbox.attachments_unreadable", "id", c.id, "err", err.Error())
+		c.atts = nil
+	}
 
 	// Bump attempts + stamp lease before commit. Same rationale as
 	// webhooks: a crashed worker can't retry forever because every
@@ -223,7 +265,8 @@ func (o *Outbox) deliver(ctx context.Context, c *claimedMail) {
 		Text:     c.bodyText,
 		HTML:     c.bodyHTML,
 		ReplyTo:  c.replyTo,
-		FromName: c.fromName,
+		FromName:    c.fromName,
+		Attachments: c.atts,
 	}
 	sendErr := o.Mailer.Send(ctx, msg)
 	if sendErr == nil {

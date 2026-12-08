@@ -10,6 +10,7 @@ import (
 
 	"github.com/klahr/zonventure/internal/activity"
 	"github.com/klahr/zonventure/internal/auth"
+	"github.com/klahr/zonventure/internal/eventfile"
 	"github.com/klahr/zonventure/internal/httpx"
 	"github.com/klahr/zonventure/internal/icscal"
 	"github.com/klahr/zonventure/internal/logx"
@@ -32,9 +33,13 @@ import (
 //
 //	{ "sent": <n>, "skipped_no_email": <n>, "failed": <n> }
 //
-// Mailer failures count toward `failed` but don't abort the loop —
-// one bad SMTP attempt shouldn't lose the rest of the team. Per-
-// team errors are logged via logx.Warn so an operator can correlate.
+// With a mail outbox (always, in the server) each team's message is
+// queued, not sent: the request does no SMTP and returns at once, and
+// the outbox delivers with retries — so `sent` counts queued
+// invitations. Without one (tests, tools) they are sent directly.
+// Failures count toward `failed` but don't abort the loop — one bad
+// address shouldn't lose the rest of the teams. Per-team errors are
+// logged via logx.Warn so an operator can correlate.
 func (h *Handlers) SendEventInvitations(w http.ResponseWriter, r *http.Request) {
 	eventID, ok := eventIDFrom(r)
 	if !ok {
@@ -44,7 +49,7 @@ func (h *Handlers) SendEventInvitations(w http.ResponseWriter, r *http.Request) 
 	if _, ok := h.authorizeEvent(w, r, eventID); !ok {
 		return
 	}
-	if h.Mailer == nil {
+	if h.Mailer == nil && h.MailOutbox == nil {
 		httpx.Error(w, http.StatusServiceUnavailable, "no mailer configured")
 		return
 	}
@@ -123,6 +128,11 @@ func (h *Handlers) SendEventInvitations(w http.ResponseWriter, r *http.Request) 
 	l := h.eventLook(r.Context(), eventID)
 	words := h.eventWords(r.Context(), eventID)
 	start, place := h.inviteWhen(r.Context(), eventID)
+	send := func(ctx context.Context, msg mailer.Message) error { return h.send(ctx, "team_invitation", msg) }
+	// The event's files differ only by language; list them once per
+	// language rather than once per team.
+	filesIn := map[string][]eventfile.File{}
+	var invited []int64
 	for _, t := range teams {
 		if t.Email == "" {
 			skippedNoEmail++
@@ -137,14 +147,20 @@ func (h *Handlers) SendEventInvitations(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		// In the language the team plays in.
-		if err := sendOneInvitation(r.Context(), h.Mailer, words.lookIn(l, t.Lang), t.Name, t.Email, publicURL, t.Slots, h.fileLinks(r.Context(), eventID, publicURL, t.Token, t.Lang), teamICS(words.calendarIn(evt, t.Lang), icsErr, eventID, publicURL, t.Token), start, words.placeIn(place, t.Lang), t.Invited); err != nil {
+		files, ok := filesIn[t.Lang]
+		if !ok {
+			files = h.playerFiles(r.Context(), eventID, t.Lang)
+			filesIn[t.Lang] = files
+		}
+		if err := sendOneInvitation(r.Context(), send, words.lookIn(l, t.Lang), t.Name, t.Email, publicURL, t.Slots, teamFileLinks(publicURL, t.Token, files), teamICS(words.calendarIn(evt, t.Lang), icsErr, eventID, publicURL, t.Token), start, words.placeIn(place, t.Lang), t.Invited); err != nil {
 			logx.Warn("admin.invitations.send", "event", eventID, "team", t.ID, "err", err.Error())
 			failed++
 			continue
 		}
-		h.markInvited(r.Context(), t.ID, start)
+		invited = append(invited, t.ID)
 		sent++
 	}
+	h.markInvited(r.Context(), start, invited...)
 	h.recordInvitations(r.Context(), eventID, nil, l, sent, skippedNoEmail)
 
 	httpx.JSON(w, http.StatusOK, map[string]any{
@@ -250,12 +266,12 @@ func (h *Handlers) sendTeamInvitation(w http.ResponseWriter, r *http.Request, te
 	l := h.eventLook(r.Context(), eventID)
 	words := h.eventWords(r.Context(), eventID)
 	start, place := h.inviteWhen(r.Context(), eventID)
-	if err := sendOneInvitation(r.Context(), h.Mailer, words.lookIn(l, teamLang), teamName, teamMail, publicURL, slots, h.fileLinks(r.Context(), eventID, publicURL, teamTok, teamLang), teamICS(words.calendarIn(evt, teamLang), icsErr, eventID, publicURL, teamTok), start, words.placeIn(place, teamLang), invited); err != nil {
+	if err := sendOneInvitation(r.Context(), h.Mailer.Send, words.lookIn(l, teamLang), teamName, teamMail, publicURL, slots, h.fileLinks(r.Context(), eventID, publicURL, teamTok, teamLang), teamICS(words.calendarIn(evt, teamLang), icsErr, eventID, publicURL, teamTok), start, words.placeIn(place, teamLang), invited); err != nil {
 		logx.Warn("admin.invitations.team.send", "event", eventID, "team", teamID, "err", err.Error())
 		httpx.ServerErr(w, http.StatusBadGateway, "send failed", err)
 		return
 	}
-	h.markInvited(r.Context(), teamID, start)
+	h.markInvited(r.Context(), start, teamID)
 	h.recordInvitations(r.Context(), eventID, &teamID, l, 1, 0)
 	httpx.JSON(w, http.StatusOK, map[string]any{"sent": 1})
 }
@@ -289,11 +305,15 @@ func (h *Handlers) inviteWhen(ctx context.Context, eventID int64) (start, place 
 	return start, strings.TrimSpace(place)
 }
 
-// markInvited remembers the start a team's invitation stated, so one sent
-// after the event moves says the time changed.
-func (h *Handlers) markInvited(ctx context.Context, teamID int64, start string) {
-	if _, err := h.DB.ExecContext(ctx, `UPDATE teams SET invited_start = NULLIF($2, '') WHERE id = $1`, teamID, start); err != nil {
-		logx.Warn("admin.invitations.mark", "team", teamID, "err", err.Error())
+// markInvited remembers the start the teams' invitations stated, so one
+// sent after the event moves says the time changed. One UPDATE for all
+// of them.
+func (h *Handlers) markInvited(ctx context.Context, start string, teamIDs ...int64) {
+	if len(teamIDs) == 0 {
+		return
+	}
+	if _, err := h.DB.ExecContext(ctx, `UPDATE teams SET invited_start = NULLIF($2, '') WHERE id = ANY($1)`, teamIDs, start); err != nil {
+		logx.Warn("admin.invitations.mark", "teams", len(teamIDs), "err", err.Error())
 	}
 }
 
@@ -305,12 +325,13 @@ type invitationSlot struct {
 	Token  string
 }
 
-// sendOneInvitation builds and sends a single team's email. Pulled
+// sendOneInvitation builds a single team's email and hands it to send
+// (the outbox for the bulk send, the mailer for a single resend). Pulled
 // out so the loop in SendEventInvitations stays readable and the
 // per-team body assembly can be unit-tested in isolation.
 func sendOneInvitation(
 	ctx context.Context,
-	m mailer.Mailer,
+	send func(context.Context, mailer.Message) error,
 	l look,
 	teamName, teamEmail, publicURL string,
 	slots []invitationSlot,
@@ -332,7 +353,7 @@ func sendOneInvitation(
 	c.Picture = l.Cover
 	msg := l.message([]string{teamEmail}, subject, c)
 	msg.Attachments = atts
-	return m.Send(ctx, msg)
+	return send(ctx, msg)
 }
 
 // teamICS is the calendar attachment for one team's invitation: the

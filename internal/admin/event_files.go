@@ -270,9 +270,24 @@ func (h *Handlers) fileLinks(ctx context.Context, eventID int64, publicURL, team
 	if publicURL == "" || teamToken == "" {
 		return nil
 	}
+	return teamFileLinks(publicURL, teamToken, h.playerFiles(ctx, eventID, lang))
+}
+
+// playerFiles are the event's files players see in lang, nil when they
+// can't be read. A sender mailing many teams lists them once per
+// language and links them per team with teamFileLinks.
+func (h *Handlers) playerFiles(ctx context.Context, eventID int64, lang string) []eventfile.File {
 	files, err := eventfile.ListForPlayersIn(ctx, h.DB, eventID, lang)
 	if err != nil {
 		logx.Warn("admin.event_files.links", "event", eventID, "err", err.Error())
+		return nil
+	}
+	return files
+}
+
+// teamFileLinks links files by one team's share token.
+func teamFileLinks(publicURL, teamToken string, files []eventfile.File) []emailtpl.FileLink {
+	if publicURL == "" || teamToken == "" || len(files) == 0 {
 		return nil
 	}
 	links := make([]emailtpl.FileLink, len(files))

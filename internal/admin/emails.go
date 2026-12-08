@@ -681,11 +681,11 @@ func (h *Handlers) emailTeamsCancelled(ctx context.Context, eventID int64) int {
 	l := h.eventLook(ctx, eventID)
 	words := h.eventWords(ctx, eventID)
 	// The calendar entry the invitations put in calendars, cancelled, in
-	// each team's language. The outbox holds no attachments, so with one
-	// the mail goes straight out.
+	// each team's language. The mails, attachment and all, go through
+	// the outbox, so no SMTP happens on the cancel request.
 	evt, evtErr := icscal.BuildForEvent(ctx, h.DB, h.Lib, eventID, h.eventBase(ctx, eventID))
 	cancelFor := func(lang string) []mailerpkg.Attachment {
-		if evtErr != nil || h.Mailer == nil {
+		if evtErr != nil {
 			return nil
 		}
 		e := words.calendarIn(evt, lang)
@@ -701,15 +701,8 @@ func (h *Handlers) emailTeamsCancelled(ctx context.Context, eventID int64) int {
 		lt := words.lookIn(l, t.lang)
 		subject, c := emailtpl.EventCancelled(lt.Lang, t.name, lt.Event, lt.Brand.Name, lt.Contact)
 		msg := lt.message([]string{t.email}, subject, c)
-		cancel := cancelFor(t.lang)
-		var err error
-		if cancel != nil {
-			msg.Attachments = cancel
-			err = h.Mailer.Send(ctx, msg)
-		} else {
-			err = h.send(ctx, "event_cancelled", msg)
-		}
-		if err != nil {
+		msg.Attachments = cancelFor(t.lang)
+		if err := h.send(ctx, "event_cancelled", msg); err != nil {
 			logx.Warn("admin.emails.cancelled", "event", eventID, "team", t.id, "err", err.Error())
 			continue
 		}

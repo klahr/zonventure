@@ -87,38 +87,38 @@ func (s *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	dialer := &net.Dialer{Timeout: timeout}
 	tlsCfg := &tls.Config{ServerName: s.Host}
 
+	// The dial honours ctx, and once connected a cancelled ctx expires
+	// the connection's deadline, so whatever SMTP step is in flight
+	// returns at once instead of running out its own timeout.
 	var (
-		c   *smtp.Client
-		err error
+		c    *smtp.Client
+		conn net.Conn
+		err  error
 	)
 	switch mode {
 	case TLSImplicit:
-		conn, terr := tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
-		if terr != nil {
-			return fmt.Errorf("smtp tls dial: %w", terr)
-		}
-		_ = conn.SetDeadline(deadline)
-		c, err = smtp.NewClient(conn, s.Host)
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsCfg}).DialContext(ctx, "tcp", addr)
 		if err != nil {
-			conn.Close()
-			return fmt.Errorf("smtp client: %w", err)
+			return fmt.Errorf("smtp tls dial: %w", err)
 		}
 	default: // starttls / none
-		conn, derr := dialer.Dial("tcp", addr)
-		if derr != nil {
-			return fmt.Errorf("smtp dial: %w", derr)
-		}
-		_ = conn.SetDeadline(deadline)
-		c, err = smtp.NewClient(conn, s.Host)
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 		if err != nil {
-			conn.Close()
-			return fmt.Errorf("smtp client: %w", err)
+			return fmt.Errorf("smtp dial: %w", err)
 		}
-		if mode == TLSStartTLS {
-			if err := c.StartTLS(tlsCfg); err != nil {
-				c.Close()
-				return fmt.Errorf("smtp starttls: %w", err)
-			}
+	}
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
+	c, err = smtp.NewClient(conn, s.Host)
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("smtp client: %w", err)
+	}
+	if mode == TLSStartTLS {
+		if err := c.StartTLS(tlsCfg); err != nil {
+			c.Close()
+			return fmt.Errorf("smtp starttls: %w", err)
 		}
 	}
 	defer c.Quit() //nolint:errcheck — best-effort close
