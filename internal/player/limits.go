@@ -3,6 +3,7 @@ package player
 import (
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,11 +22,14 @@ import (
 //     either clock skew or a misbehaving page.
 //
 // State is per-process and resets on restart — fine for a single
-// instance. Bounded growth: a slot that stops calling these endpoints
-// leaves a small entry behind; we accept the leak (a long-lived
-// process across many runs adds up to maybe a few KB) rather than
-// adding a sweeper goroutine for a feature this trivial.
+// instance. Bounded growth: every call may trigger a sweep (at most
+// once per limiterSweepInterval) that drops the entries whose newest hit
+// has left its window, so slots from past events and IPs that stopped
+// calling don't stay behind for the life of the process.
 type playLimiter struct {
+	// lastSweep is when sweep last ran, in Unix nanoseconds.
+	lastSweep atomic.Int64
+
 	answers   sync.Map // key: slotID → []time.Time (recent attempts, oldest first)
 	answersMu sync.Mutex
 	locations sync.Map // key: slotID → time.Time (last ping)
@@ -71,6 +75,69 @@ const (
 	VoucherMissWindow      = time.Hour
 )
 
+// limiterSweepInterval is how often maybeSweep walks the maps.
+const limiterSweepInterval = time.Minute
+
+// maybeSweep runs sweep when the last one is more than
+// limiterSweepInterval ago. Whichever call wins the swap does the work;
+// the rest go on without waiting.
+func (l *playLimiter) maybeSweep(now time.Time) {
+	last := l.lastSweep.Load()
+	if now.UnixNano()-last < int64(limiterSweepInterval) {
+		return
+	}
+	if !l.lastSweep.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	l.sweep(now)
+}
+
+// sweep drops every entry whose newest hit is outside its window: such an
+// entry limits nothing, and a missing one behaves the same.
+func (l *playLimiter) sweep(now time.Time) {
+	l.answersMu.Lock()
+	// DevAnswerBurst and AnswerBurst share AnswerWindow.
+	answerCutoff := now.Add(-AnswerWindow)
+	l.answers.Range(func(k, v any) bool {
+		hits := v.([]time.Time)
+		if len(hits) == 0 || !hits[len(hits)-1].After(answerCutoff) {
+			l.answers.Delete(k)
+		}
+		return true
+	})
+	l.answersMu.Unlock()
+
+	locCutoff := now.Add(-LocationMinInterval)
+	l.locations.Range(func(k, v any) bool {
+		if !v.(time.Time).After(locCutoff) {
+			// CompareAndDelete: a ping stored since the Range read v stays.
+			l.locations.CompareAndDelete(k, v)
+		}
+		return true
+	})
+
+	l.magicMu.Lock()
+	magicCutoff := now.Add(-MagicLinkWindow)
+	l.magic.Range(func(k, v any) bool {
+		hits := v.([]time.Time)
+		if len(hits) == 0 || !hits[len(hits)-1].After(magicCutoff) {
+			l.magic.Delete(k)
+		}
+		return true
+	})
+	l.magicMu.Unlock()
+
+	l.voucherMu.Lock()
+	voucherCutoff := now.Add(-VoucherMissWindow)
+	for k, v := range l.voucherMisses {
+		if len(v) == 0 || !v[len(v)-1].After(voucherCutoff) {
+			delete(l.voucherMisses, k)
+		}
+	}
+	l.voucherMissAll = pruneSince(l.voucherMissAll, voucherCutoff)
+	l.voucherMu.Unlock()
+}
+
 // ipBucket is the key IP-based limiters count under: an IPv4 address
 // as-is, an IPv6 address by its /64 — one subscriber is routinely given
 // a whole /64, so keying on the full address would hand an attacker 2^64
@@ -110,6 +177,7 @@ func (l *playLimiter) VoucherGuessAllowed(ip string) (bool, time.Duration) {
 		return true, 0
 	}
 	now := time.Now()
+	l.maybeSweep(now)
 	cutoff := now.Add(-VoucherMissWindow)
 	key := ipBucket(ip)
 
@@ -182,6 +250,7 @@ func (l *playLimiter) AllowAnswer(slotID int64, dev bool) (bool, time.Duration) 
 		return true, 0
 	}
 	now := time.Now()
+	l.maybeSweep(now)
 
 	l.answersMu.Lock()
 	defer l.answersMu.Unlock()
@@ -230,6 +299,7 @@ func (l *playLimiter) AllowMagicLink(ip string) (bool, time.Duration) {
 	}
 	ip = ipBucket(ip)
 	now := time.Now()
+	l.maybeSweep(now)
 
 	l.magicMu.Lock()
 	defer l.magicMu.Unlock()
@@ -267,6 +337,7 @@ func (l *playLimiter) AllowLocation(slotID int64) (bool, time.Duration) {
 		return true, 0
 	}
 	now := time.Now()
+	l.maybeSweep(now)
 	v, ok := l.locations.Load(slotID)
 	if !ok {
 		l.locations.Store(slotID, now)

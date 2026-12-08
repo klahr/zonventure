@@ -223,7 +223,9 @@ func Query(ctx context.Context, e *play.Engine, eventID int64) ([]Track, error) 
 	// more counts for the first. Read as groups[1], not unnested, the
 	// planner sizes the aggregate right; the span reads idx_pings_run_ts'
 	// two ends, and the teams are joined once bucketed — hours of pings
-	// stay a scan and a hash aggregate, well under JIT's thresholds.
+	// stay a scan and a hash aggregate, well under JIT's thresholds. Only
+	// the last 24 hours of pings are read, a range of
+	// idx_pings_event_ts, so a long-open event costs what a day of it does.
 	rows, err := db.QueryContext(ctx, trailsSQL, eventID)
 	if err != nil {
 		return nil, err
@@ -319,17 +321,25 @@ func Query(ctx context.Context, e *play.Engine, eventID int64) ([]Track, error) 
 	return out, nil
 }
 
+// trailsSQL reads only the pings of the 24 hours before the event's
+// newest: a self-guided event open for months would otherwise aggregate
+// its whole history on every rebuild, and its ~120 points would each
+// stand for hours. A timed event's whole walk fits.
 const trailsSQL = `
-		WITH span AS (
+		WITH hi AS (
+		  SELECT MAX(server_ts) AS hi FROM location_pings WHERE event_id = $1
+		), lo AS (
+		  SELECT to_char(hi.hi::timestamp - make_interval(hours => 24), 'YYYY-MM-DD HH24:MI:SS') AS since FROM hi
+		), span AS (
 		  SELECT GREATEST(10, CEIL(EXTRACT(EPOCH FROM
-		           (SELECT MAX(server_ts) FROM location_pings WHERE event_id = $1)::timestamp -
-		           (SELECT MIN(server_ts) FROM location_pings WHERE event_id = $1)::timestamp) / 1200) * 10)::float8 AS w
+		           (SELECT hi FROM hi)::timestamp -
+		           (SELECT MIN(server_ts) FROM location_pings WHERE event_id = $1 AND server_ts >= (SELECT since FROM lo))::timestamp) / 1200) * 10)::float8 AS w
 		), pts AS (
 		  SELECT p.team_id, COALESCE(p.groups[1], '') AS lin, p.lat, p.lng, p.id,
 		         FLOOR(date_part('epoch', p.server_ts::timestamp) / s.w) AS k,
 		         1 / power(GREATEST(COALESCE(p.accuracy, 50), 1), 2) AS wt
 		  FROM location_pings p CROSS JOIN span s
-		  WHERE p.event_id = $1
+		  WHERE p.event_id = $1 AND p.server_ts >= (SELECT since FROM lo)
 		), buckets AS (
 		  SELECT team_id, lin, k, SUM(lat * wt) / SUM(wt) AS lat, SUM(lng * wt) / SUM(wt) AS lng, MAX(id) AS id, SUM(wt) AS wt
 		  FROM pts

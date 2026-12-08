@@ -3,6 +3,7 @@ package player
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestIPBucket(t *testing.T) {
@@ -86,5 +87,28 @@ func TestAllowAnswerDevBurst(t *testing.T) {
 	}
 	if ok, _ := l.AllowAnswer(2, true); ok {
 		t.Fatalf("dev attempt %d allowed", DevAnswerBurst+1)
+	}
+}
+
+func TestSweepDropsStaleEntries(t *testing.T) {
+	l := &playLimiter{}
+	l.AllowMagicLink("203.0.113.7")
+	l.AllowAnswer(1, false)
+	l.AllowLocation(1)
+	l.RecordVoucherMiss("203.0.113.8")
+
+	count := func(m interface{ Range(func(k, v any) bool) }) int {
+		n := 0
+		m.Range(func(_, _ any) bool { n++; return true })
+		return n
+	}
+	now := time.Now()
+	l.sweep(now)
+	if count(&l.magic) != 1 || count(&l.answers) != 1 || count(&l.locations) != 1 || len(l.voucherMisses) != 1 {
+		t.Fatal("sweep dropped entries still inside their window")
+	}
+	l.sweep(now.Add(2 * time.Hour))
+	if count(&l.magic) != 0 || count(&l.answers) != 0 || count(&l.locations) != 0 || len(l.voucherMisses) != 0 || len(l.voucherMissAll) != 0 {
+		t.Fatal("sweep kept entries past their window")
 	}
 }

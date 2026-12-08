@@ -283,6 +283,9 @@ func (h *Handlers) Recap(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	resp.DistanceM = dist
+	// The distance takes every ping; the replay needs no more than
+	// recapTrackMax of them.
+	resp.Track = thinTrack(resp.Track, recapTrackMax)
 
 	// Duration: prefer team's own completed_at — different teams in
 	// one event can finish at different times. Falls back to
@@ -312,6 +315,24 @@ func (h *Handlers) Recap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	httpx.JSON(w, http.StatusOK, resp)
+}
+
+// recapTrackMax caps the points a recap sends for its replay: a team
+// that played for days has tens of thousands of pings.
+const recapTrackMax = 2000
+
+// thinTrack keeps at most max of pts, evenly spaced through them, the
+// first and the last always.
+func thinTrack(pts []recapTrack, max int) []recapTrack {
+	n := len(pts)
+	if n <= max || max < 2 {
+		return pts
+	}
+	out := make([]recapTrack, 0, max)
+	for i := 0; i < max-1; i++ {
+		out = append(out, pts[i*(n-1)/(max-1)])
+	}
+	return append(out, pts[n-1])
 }
 
 // recapTimeLayout is the recap's wire format for timestamps, the one

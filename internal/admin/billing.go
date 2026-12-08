@@ -657,10 +657,10 @@ func (h *Handlers) alertLowBalances(ctx context.Context) {
 		return
 	}
 	rows, err := h.DB.QueryContext(ctx, `
-		SELECT o.id, o.billing_alert, COALESCE(SUM(b.amount_cents), 0)
-		FROM organizations o JOIN billing_entries b ON b.org_id = o.id
+		SELECT o.id, o.billing_alert, o.balance_cents
+		FROM organizations o
 		WHERE o.billing_mode = 'prepaid'
-		GROUP BY o.id, o.billing_alert
+		  AND EXISTS (SELECT 1 FROM billing_entries b WHERE b.org_id = o.id)
 	`)
 	if err != nil {
 		logx.Error("admin.billing.alerts", "err", err.Error())
@@ -715,7 +715,7 @@ func (h *Handlers) clearBalanceAlert(ctx context.Context, orgID int64) {
 	low := lowBalanceTeams * h.pricing().TeamCents
 	if _, err := h.DB.ExecContext(ctx, `
 		UPDATE organizations SET billing_alert = '' WHERE id = $1
-		  AND (SELECT COALESCE(SUM(amount_cents), 0) FROM billing_entries WHERE org_id = $1) > $2
+		  AND balance_cents > $2
 	`, orgID, low); err != nil {
 		logx.Warn("admin.billing.alert_clear", "org_id", orgID, "err", err.Error())
 	}

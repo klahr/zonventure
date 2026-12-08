@@ -104,6 +104,81 @@ func sweep(ctx context.Context, db *sql.DB, cfg Config) {
 	pruneProcessedWebhookEvents(ctx, db)
 	// Requests for a quote: a year after their last change.
 	pruneOrgRequests(ctx, db)
+	// Mail, webhooks and graph effects sent or given up on, and
+	// sessions and verification links past their expiry: nothing reads
+	// them again, but they hold bodies, payloads and addresses.
+	pruneFinishedOutboxes(ctx, db)
+	pruneExpiredSessions(ctx, db)
+}
+
+// outboxDays is how long a sent or dead outbox row is kept: long enough
+// to look into a delivery a customer asks about.
+const outboxDays = 30
+
+func pruneFinishedOutboxes(ctx context.Context, db *sql.DB) {
+	// mail_outbox.created_at and webhook_deliveries.created_at are TEXT
+	// UTC timestamps from now_text(); compare in that form so the
+	// partial indexes serve the sweep (see pruneAuthEvents).
+	mail := `
+		DELETE FROM mail_outbox
+		WHERE id IN (
+		  SELECT id FROM mail_outbox
+		  WHERE status IN ('sent', 'dead')
+		    AND created_at < to_char((now() - make_interval(days => $1)) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+		  LIMIT ` + strconv.Itoa(photoBatchSize) + `
+		)
+	`
+	// Bodies (and attachments) are large: the picture-sized batch.
+	runBoundedDeleteN(ctx, db, "retention.mail_outbox", mail, outboxDays, photoBatchSize)
+	hooks := `
+		DELETE FROM webhook_deliveries
+		WHERE id IN (
+		  SELECT id FROM webhook_deliveries
+		  WHERE status IN ('delivered', 'dead')
+		    AND created_at < to_char((now() - make_interval(days => $1)) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+		  LIMIT ` + strconv.Itoa(batchSize) + `
+		)
+	`
+	runBoundedDelete(ctx, db, "retention.webhook_deliveries", hooks, outboxDays)
+	effects := `
+		DELETE FROM graph_effect_outbox
+		WHERE id IN (
+		  SELECT id FROM graph_effect_outbox
+		  WHERE (delivered_at IS NOT NULL OR dead_at IS NOT NULL)
+		    AND created_at < now() - make_interval(days => $1)
+		  LIMIT ` + strconv.Itoa(batchSize) + `
+		)
+	`
+	runBoundedDelete(ctx, db, "retention.graph_effect_outbox", effects, outboxDays)
+}
+
+// expiredGraceDays is how long past its expiry a session or a
+// verification link is kept, so that presenting it in that time still
+// reads as expired rather than unknown.
+const expiredGraceDays = 7
+
+// pruneExpiredSessions deletes staff and slot sessions and email
+// verifications expired more than expiredGraceDays ago. Their expires_at
+// is a UTC TEXT timestamp — RFC3339 for sessions, 'YYYY-MM-DD HH:MM:SS'
+// for verifications — so the bound is a bare date both forms sort
+// against: a row expiring on an earlier day is less, one on that day is
+// not. Compared as text, the expires_at indexes serve it.
+func pruneExpiredSessions(ctx context.Context, db *sql.DB) {
+	for _, t := range []struct{ table, key string }{
+		{"sessions", "token"},
+		{"slot_sessions", "token"},
+		{"email_verifications", "token"},
+	} {
+		stmt := `
+			DELETE FROM ` + t.table + `
+			WHERE ` + t.key + ` IN (
+			  SELECT ` + t.key + ` FROM ` + t.table + `
+			  WHERE expires_at < to_char((now() - make_interval(days => $1)) AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+			  LIMIT ` + strconv.Itoa(batchSize) + `
+			)
+		`
+		runBoundedDelete(ctx, db, "retention."+t.table, stmt, expiredGraceDays)
+	}
 }
 
 func prunePlayerActionDedup(ctx context.Context, db *sql.DB) {

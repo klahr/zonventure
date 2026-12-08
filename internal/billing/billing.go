@@ -3,7 +3,8 @@
 //
 // Every organisation has a balance: one running sum, in öre, of what it
 // put in (top-ups, their bonus, monthly bills paid) and what its teams
-// and phones cost (billing_entries). A team is charged the first time
+// and phones cost (billing_entries), kept in organizations.balance_cents
+// by a trigger on billing_entries so a charge doesn't sum the history. A team is charged the first time
 // it joins a game, a phone past the team's included ones the first time
 // it opens its seat. Charges are refused when they would take the
 // balance below the organisation's floor: the overdraft for a prepaid
@@ -76,7 +77,7 @@ func Load(ctx context.Context, q Querier, orgID int64, p settings.Pricing) (Acco
 	)
 	if err := q.QueryRowContext(ctx, `
 		SELECT o.billing_mode, o.credit_limit_cents, o.billing_card_label, o.trusted <> 0,
-		       COALESCE((SELECT SUM(amount_cents) FROM billing_entries WHERE org_id = o.id), 0),
+		       o.balance_cents,
 		       (SELECT COUNT(*) FROM billing_bills WHERE org_id = o.id AND state = 'paid'),
 		       EXISTS (SELECT 1 FROM billing_bills WHERE org_id = o.id AND state = 'failed')
 		FROM organizations o WHERE o.id = $1
