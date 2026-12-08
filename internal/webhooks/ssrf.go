@@ -1,9 +1,11 @@
 package webhooks
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
+	"time"
 )
 
 // LoopbackAllowed reports whether the operator has opted in to webhook
@@ -42,17 +44,21 @@ var errNonPublic = errors.New("url resolves to a non-public address (private / l
 // allow loopback for dev. This helper just answers "is this address
 // unsafe to dial".
 func ValidateHost(host string) error {
-	_, err := LookupPublic(host)
+	_, err := LookupPublic(context.Background(), host)
 	return err
 }
+
+// resolveTimeout caps one DNS lookup in LookupPublic.
+const resolveTimeout = 5 * time.Second
 
 // LookupPublic resolves host and returns the first IP that is safe
 // for outbound webhook delivery (rejects every entry that fails
 // isPublicIP). The returned IP is what the worker's DialContext pins
 // for the actual TCP connect, closing the DNS-rebinding window
 // between this lookup and the dial. Literal IPs short-circuit
-// without a DNS query.
-func LookupPublic(host string) (net.IP, error) {
+// without a DNS query. The lookup is bounded by ctx and resolveTimeout,
+// so a hung resolver cannot hold a delivery worker indefinitely.
+func LookupPublic(ctx context.Context, host string) (net.IP, error) {
 	if host == "" {
 		return nil, errors.New("url must have a host")
 	}
@@ -62,21 +68,23 @@ func LookupPublic(host string) (net.IP, error) {
 		}
 		return ip, nil
 	}
-	ips, err := net.LookupIP(host)
+	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, errors.New("could not resolve host: " + err.Error())
 	}
-	if len(ips) == 0 {
+	if len(addrs) == 0 {
 		return nil, errors.New("could not resolve host")
 	}
-	for _, ip := range ips {
-		if !isPublicIP(ip) {
+	for _, a := range addrs {
+		if !isPublicIP(a.IP) {
 			return nil, errNonPublic
 		}
 	}
 	// All answers are safe. Return the first; the dialer will bind
 	// to it explicitly so a TTL-flip mid-request can't redirect us.
-	return ips[0], nil
+	return addrs[0].IP, nil
 }
 
 // IsLoopbackHost reports whether the URL host is one we should

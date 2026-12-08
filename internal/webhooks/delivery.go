@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/klahr/zonventure/internal/logx"
@@ -83,7 +84,7 @@ func Pin(ctx context.Context, host string, allowLoopback bool) (context.Context,
 		}
 		return nil, errNonPublic
 	}
-	ip, err := LookupPublic(host)
+	ip, err := LookupPublic(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("ssrf gate: %w", err)
 	}
@@ -127,8 +128,8 @@ func backoffDelay(attempt int) time.Duration {
 }
 
 // Worker drains webhook_deliveries. One worker per process is fine —
-// the bottleneck is per-endpoint network latency, not CPU; if we
-// later need parallelism it lives inside tick (fan out per row).
+// the bottleneck is per-endpoint network latency, not CPU, and tick
+// fans deliveries out over a small goroutine pool.
 type Worker struct {
 	DB     *sql.DB
 	Client *http.Client
@@ -210,21 +211,60 @@ const leaseWindow = 5 * time.Minute
 // pattern decouples the two so a stuck customer endpoint costs only
 // a single goroutine + http connection until its timeout fires.
 //
-// Workers also coexist now: SKIP LOCKED + the lease guard mean a
-// future per-row goroutine fan-out is a localised change in this
-// loop, not a full rewrite.
+// Deliveries fan out over tickConcurrency goroutines, with at most one
+// in flight per endpoint: a blackholed endpoint ties up one slot for
+// its timeout, never the whole queue. Claims are serialised under mu
+// so the busy-endpoint set the claim excludes is exact.
 func (w *Worker) tick(ctx context.Context) error {
-	for {
-		claimed, err := w.claimNext(ctx)
+	var (
+		mu       sync.Mutex
+		busy     = map[int64]bool{}
+		firstErr error
+		wg       sync.WaitGroup
+	)
+	claim := func() (*claimedDelivery, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if firstErr != nil {
+			return nil, nil
+		}
+		exclude := make([]int64, 0, len(busy))
+		for id := range busy {
+			exclude = append(exclude, id)
+		}
+		c, err := w.claimNext(ctx, exclude)
 		if err != nil {
-			return err
+			firstErr = err
+			return nil, err
 		}
-		if claimed == nil {
-			return nil // queue empty (or nothing eligible right now)
+		if c != nil {
+			busy[c.endpointID] = true
 		}
-		w.deliver(ctx, claimed)
+		return c, nil
 	}
+	for i := 0; i < tickConcurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer logx.Guard("webhooks.worker.deliver")
+			for {
+				c, err := claim()
+				if err != nil || c == nil {
+					return // queue empty, only busy endpoints left, or DB error
+				}
+				w.deliver(ctx, c)
+				mu.Lock()
+				delete(busy, c.endpointID)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
 }
+
+// tickConcurrency is how many deliveries tick runs at once.
+const tickConcurrency = 8
 
 // claimedDelivery is what claimNext returns — the row plus the
 // already-loaded endpoint config so the deliver() path doesn't need
@@ -253,8 +293,12 @@ type claimedDelivery struct {
 // any other worker will see in_flight_until in the future and skip
 // the row in their own SKIP-LOCKED scan.
 //
+// Rows of endpoints in exclude (deliveries already in flight from this
+// worker) are skipped. exclude must be non-nil: a NULL array would
+// match no row at all.
+//
 // Returns nil, nil when nothing is due.
-func (w *Worker) claimNext(ctx context.Context) (*claimedDelivery, error) {
+func (w *Worker) claimNext(ctx context.Context, exclude []int64) (*claimedDelivery, error) {
 	tx, err := w.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin claim: %w", err)
@@ -269,10 +313,11 @@ func (w *Worker) claimNext(ctx context.Context) (*claimedDelivery, error) {
 		 WHERE status = 'pending'
 		   AND next_attempt_at <= now_text()
 		   AND (in_flight_until IS NULL OR in_flight_until < now_text())
+		   AND endpoint_id <> ALL($1::bigint[])
 		 ORDER BY next_attempt_at
 		 LIMIT 1
 		 FOR UPDATE SKIP LOCKED
-	`).Scan(&c.id, &c.endpointID, &c.deliveryUUID, &c.kind, &payloadStr, &c.attempts)
+	`, exclude).Scan(&c.id, &c.endpointID, &c.deliveryUUID, &c.kind, &payloadStr, &c.attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -303,7 +348,7 @@ func (w *Worker) claimNext(ctx context.Context) (*claimedDelivery, error) {
 			return nil, fmt.Errorf("commit dead-disabled: %w", err)
 		}
 		// Tell the caller to keep looping.
-		return w.claimNext(ctx)
+		return w.claimNext(ctx, exclude)
 	}
 
 	// Stamp the lease + bump attempts before committing. The bump

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -322,5 +323,71 @@ func TestWorker_DisabledEndpointDeadletters(t *testing.T) {
 	}
 	if !lastError.Valid || !strings.Contains(lastError.String, "disabled") {
 		t.Errorf("last_error=%v, want contains 'disabled'", lastError)
+	}
+}
+
+// TestWorker_SlowEndpointDoesNotStallOthers: tick fans out, so a
+// second endpoint is delivered while the first is still hanging, and
+// one endpoint never has two deliveries in flight at once.
+func TestWorker_SlowEndpointDoesNotStallOthers(t *testing.T) {
+	t.Parallel()
+	db, cleanup := dbtest.Open(t)
+	defer cleanup()
+
+	release := make(chan struct{})
+	var mu sync.Mutex
+	inFlight, maxInFlight := 0, 0
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inFlight++
+		maxInFlight = max(maxInFlight, inFlight)
+		mu.Unlock()
+		<-release
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer slow.Close()
+	fastHit := make(chan struct{}, 1)
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fastHit <- struct{}{}
+		w.WriteHeader(200)
+	}))
+	defer fast.Close()
+
+	slowID, _ := seedEndpoint(t, db, slow.URL, []string{KindEventStarted})
+	fastID, _ := seedEndpoint(t, db, fast.URL, []string{KindEventStarted})
+	for i := 0; i < 3; i++ {
+		if err := SendTest(context.Background(), db, slowID); err != nil {
+			t.Fatalf("SendTest slow: %v", err)
+		}
+	}
+	if err := SendTest(context.Background(), db, fastID); err != nil {
+		t.Fatalf("SendTest fast: %v", err)
+	}
+
+	w := &Worker{DB: db, Client: NewClient(), AllowLoopback: true}
+	done := make(chan error, 1)
+	go func() { done <- w.tick(context.Background()) }()
+
+	select {
+	case <-fastHit:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fast endpoint stalled behind the slow one")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if maxInFlight != 1 {
+		t.Errorf("slow endpoint max in flight = %d, want 1", maxInFlight)
+	}
+	var delivered int
+	if err := db.QueryRow(`SELECT count(*) FROM webhook_deliveries WHERE status = 'delivered'`).Scan(&delivered); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if delivered != 4 {
+		t.Errorf("delivered = %d, want 4", delivered)
 	}
 }

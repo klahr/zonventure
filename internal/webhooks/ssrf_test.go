@@ -1,6 +1,9 @@
 package webhooks
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // TestIsLoopbackHost_NoPrefixBypass locks down the previous
 // `strings.HasPrefix(host, "127.")` shape, which let a hostname like
@@ -49,7 +52,7 @@ func TestLookupPublic_RejectsLiteralPrivateIPs(t *testing.T) {
 	}
 	for _, h := range bad {
 		t.Run(h, func(t *testing.T) {
-			if _, err := LookupPublic(h); err == nil {
+			if _, err := LookupPublic(context.Background(), h); err == nil {
 				t.Errorf("LookupPublic(%q): expected error, got nil", h)
 			}
 		})
