@@ -1,6 +1,7 @@
 package player
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -32,8 +33,16 @@ type playLimiter struct {
 	// the point of validation, that's the whole point. Same
 	// rolling-window shape as Answer; protects the audit log + DB
 	// lookup from a script pummeling /play?t=<random>.
-	magic   sync.Map // key: IP string → []time.Time
+	magic   sync.Map // key: IP bucket (see ipBucket) → []time.Time
 	magicMu sync.Mutex
+	// Voucher misses. Codes are short (VoucherCodeLen characters, ~31
+	// bits) so that they can be typed off a card; what keeps them from
+	// being enumerated is a cap on failed lookups, both per network
+	// (voucherMisses) and across the whole process (voucherMissAll) so
+	// a botnet or a proxy pool can't sidestep the per-IP bucket.
+	voucherMu      sync.Mutex
+	voucherMisses  map[string][]time.Time // key: IP bucket → recent misses
+	voucherMissAll []time.Time            // every recent miss, oldest first
 }
 
 const (
@@ -48,7 +57,122 @@ const (
 	// after a few legitimate plays.
 	MagicLinkBurst  = 20
 	MagicLinkWindow = time.Minute
+	// VoucherMissBurst caps wrong voucher codes from one network (an
+	// IPv4 address or an IPv6 /64) per VoucherMissWindow. A player with
+	// a typo needs two or three tries, not a dozen.
+	VoucherMissBurst = 10
+	// VoucherMissGlobalBurst caps wrong voucher codes from everyone
+	// together per VoucherMissWindow. With ~10k live codes in a 36^6
+	// space a guess hits about once in 220,000; at this cap an attacker
+	// with any number of addresses needs years per stolen code. When it
+	// trips, typed codes pause for everyone until misses age out; the
+	// emailed magic links (/play?t=) are unaffected.
+	VoucherMissGlobalBurst = 300
+	VoucherMissWindow      = time.Hour
 )
+
+// ipBucket is the key IP-based limiters count under: an IPv4 address
+// as-is, an IPv6 address by its /64 — one subscriber is routinely given
+// a whole /64, so keying on the full address would hand an attacker 2^64
+// fresh buckets.
+func ipBucket(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	p, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
+// pruneSince drops the entries at or before cutoff from an oldest-first
+// list, in place.
+func pruneSince(hits []time.Time, cutoff time.Time) []time.Time {
+	i := 0
+	for i < len(hits) && !hits[i].After(cutoff) {
+		i++
+	}
+	return hits[i:]
+}
+
+// VoucherGuessAllowed reports whether a voucher lookup from ip may go
+// ahead: false (with how long to wait) once the network or everyone
+// together has used up the miss budget. Only misses count (RecordVoucherMiss),
+// so players entering real codes never use it up.
+func (l *playLimiter) VoucherGuessAllowed(ip string) (bool, time.Duration) {
+	if l == nil {
+		return true, 0
+	}
+	now := time.Now()
+	cutoff := now.Add(-VoucherMissWindow)
+	key := ipBucket(ip)
+
+	l.voucherMu.Lock()
+	defer l.voucherMu.Unlock()
+
+	l.voucherMissAll = pruneSince(l.voucherMissAll, cutoff)
+	if n := len(l.voucherMissAll); n >= VoucherMissGlobalBurst {
+		return false, retryAfter(l.voucherMissAll[n-VoucherMissGlobalBurst], now)
+	}
+	if key == "" {
+		return true, 0
+	}
+	hits := pruneSince(l.voucherMisses[key], cutoff)
+	if len(hits) == 0 {
+		delete(l.voucherMisses, key)
+		return true, 0
+	}
+	l.voucherMisses[key] = hits
+	if n := len(hits); n >= VoucherMissBurst {
+		return false, retryAfter(hits[n-VoucherMissBurst], now)
+	}
+	return true, 0
+}
+
+// RecordVoucherMiss counts a voucher lookup from ip that matched no code.
+func (l *playLimiter) RecordVoucherMiss(ip string) {
+	if l == nil {
+		return
+	}
+	now := time.Now()
+	cutoff := now.Add(-VoucherMissWindow)
+	key := ipBucket(ip)
+
+	l.voucherMu.Lock()
+	defer l.voucherMu.Unlock()
+
+	l.voucherMissAll = append(pruneSince(l.voucherMissAll, cutoff), now)
+	if key == "" {
+		return
+	}
+	if l.voucherMisses == nil {
+		l.voucherMisses = map[string][]time.Time{}
+	}
+	l.voucherMisses[key] = append(pruneSince(l.voucherMisses[key], cutoff), now)
+	// Bound the map: a proxy pool leaves one entry per address behind.
+	if len(l.voucherMisses) > 4*VoucherMissGlobalBurst {
+		for k, v := range l.voucherMisses {
+			if len(pruneSince(v, cutoff)) == 0 {
+				delete(l.voucherMisses, k)
+			}
+		}
+	}
+}
+
+// retryAfter is how long until the miss at oldest leaves the window.
+func retryAfter(oldest, now time.Time) time.Duration {
+	retry := VoucherMissWindow - now.Sub(oldest)
+	if retry < time.Second {
+		retry = time.Second
+	}
+	return retry.Round(time.Second)
+}
 
 // AllowAnswer returns (ok, retryAfter). ok=false means the slot has
 // exhausted AnswerBurst (DevAnswerBurst for a dev ticket) attempts in
@@ -93,7 +217,8 @@ func (l *playLimiter) AllowAnswer(slotID int64, dev bool) (bool, time.Duration) 
 	return true, 0
 }
 
-// AllowMagicLink rate-limits /play?t=<token> exchanges by IP. Same
+// AllowMagicLink rate-limits /play?t=<token> exchanges by IP (an IPv6
+// address counts by its /64, see ipBucket). Same
 // rolling-window shape as AllowAnswer but keyed by client IP since
 // the magic-link exchange runs before any slot session exists. The
 // 144-bit tokens are cryptographically infeasible to brute-force,
@@ -103,6 +228,7 @@ func (l *playLimiter) AllowMagicLink(ip string) (bool, time.Duration) {
 	if l == nil || ip == "" {
 		return true, 0
 	}
+	ip = ipBucket(ip)
 	now := time.Now()
 
 	l.magicMu.Lock()

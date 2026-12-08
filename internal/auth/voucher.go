@@ -13,8 +13,9 @@ const voucherAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" // 36 symbols
 
 // VoucherCodeLen is the number of characters in a code. Six characters
 // of a 36-symbol alphabet is ~31 bits (36^6 ≈ 2.2 billion) — short
-// enough to print on a card and type on a phone, and, behind the
-// per-IP lookup rate limit, far too large to guess by hand.
+// enough to print on a card and type on a phone. That is too few bits to
+// stand on their own: what makes guessing impractical is the cap on
+// failed lookups, per network and global (internal/player/limits.go).
 const VoucherCodeLen = 6
 
 // NewVoucherCode returns a fresh code: VoucherCodeLen upper-case

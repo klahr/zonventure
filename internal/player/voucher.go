@@ -15,7 +15,10 @@ import (
 // (/team/{token}), exactly where the clickable link would — from there
 // they claim a seat and start. The code grants no more than that link
 // does, so the lookup is rate-limited (per IP, shared with the magic-link
-// exchange) and nothing distinguishes "unknown code" from "bad code".
+// exchange), wrong codes are capped per network and globally (limits.go,
+// VoucherMissBurst / VoucherMissGlobalBurst) so a short code can't be
+// enumerated from many addresses, and nothing distinguishes "unknown
+// code" from "bad code".
 
 // teamURLForVoucher resolves a normalised voucher code to its team's
 // share path, or ("", false) when no team carries it.
@@ -85,13 +88,19 @@ func (h *Handlers) VoucherRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := auth.ClientIP(r)
-	if ok, retry := h.rateLimiter().AllowMagicLink(ip); !ok {
+	lim := h.rateLimiter()
+	if ok, retry := lim.AllowMagicLink(ip); !ok {
+		writeRateLimited(w, retry)
+		return
+	}
+	if ok, retry := lim.VoucherGuessAllowed(ip); !ok {
 		writeRateLimited(w, retry)
 		return
 	}
 	code := auth.NormalizeVoucherCode(req.Code)
 	if req.Org != "" {
 		if slug, ok := voucherOrg(r, h.DB, code); !ok || slug != req.Org {
+			lim.RecordVoucherMiss(ip)
 			httpx.JSON(w, http.StatusNotFound, map[string]string{
 				"error": "that code isn't valid — check it and try again",
 				"code":  "unknown_voucher",
@@ -108,6 +117,7 @@ func (h *Handlers) VoucherRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		lim.RecordVoucherMiss(ip)
 		httpx.JSON(w, http.StatusNotFound, map[string]string{
 			"error": "that code isn't valid — check it and try again",
 			"code":  "unknown_voucher",
@@ -128,7 +138,12 @@ func (h *Handlers) VoucherLink(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	ip := auth.ClientIP(r)
-	if ok, _ := h.rateLimiter().AllowMagicLink(ip); !ok {
+	lim := h.rateLimiter()
+	if ok, _ := lim.AllowMagicLink(ip); !ok {
+		http.Redirect(w, r, "/play?voucher=busy", http.StatusFound)
+		return true
+	}
+	if ok, _ := lim.VoucherGuessAllowed(ip); !ok {
 		http.Redirect(w, r, "/play?voucher=busy", http.StatusFound)
 		return true
 	}
@@ -139,6 +154,7 @@ func (h *Handlers) VoucherLink(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if !ok {
+		lim.RecordVoucherMiss(ip)
 		http.Redirect(w, r, "/play?voucher=invalid", http.StatusFound)
 		return true
 	}
