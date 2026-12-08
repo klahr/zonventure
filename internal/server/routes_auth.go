@@ -30,7 +30,6 @@ func registerAuthRoutes(r chi.Router, env *routesEnv) {
 		// in; the endpoint mints the session cookie on success.
 		r.Post("/api/auth/login/totp", authH.LoginTOTP)
 		r.Post("/api/auth/signup", authH.Signup)
-		r.Post("/api/auth/set-password", authH.SetPassword)
 		r.Post("/api/auth/logout", authH.Logout)
 		r.Post("/api/auth/resend-verification", authH.ResendVerification)
 		// Forgot/reset are pre-auth: a user who can't log in is

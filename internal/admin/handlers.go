@@ -498,7 +498,7 @@ func (h *Handlers) CreateEvent(w http.ResponseWriter, r *http.Request) {
 	if !me.EmailVerified {
 		// Surface a code so the UI can swap in a "verify your email"
 		// CTA instead of a generic 403 — same shape we use for
-		// "password_not_set" on /login.
+		// "sso_required" on /login.
 		httpx.JSON(w, http.StatusForbidden, map[string]string{
 			"error": "verify your email before scheduling runs",
 			"code":  "verification_required",

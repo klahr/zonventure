@@ -192,15 +192,12 @@ var userKey = ctxKey{}
 // a generic 401 and never leak whether the username or password was wrong.
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
-// ErrPasswordNotSet is returned by Login when the user exists but has no
-// password yet. Callers should steer the client into the set-password flow
-// rather than treating this as bad credentials.
+// ErrPasswordNotSet is returned by VerifyPassword when the user exists but
+// has no password (SSO user, pending invitee, imported member). Callers
+// must answer it exactly like ErrInvalidCredentials so it can't be used to
+// enumerate such accounts; a first password is only ever set through the
+// emailed invite / reset token (ConsumeForgotPasswordToken).
 var ErrPasswordNotSet = errors.New("password not set")
-
-// ErrPasswordAlreadySet is returned by SetInitialPassword when the user
-// already has a password — they must use Login (or an arranger-driven
-// reset) instead.
-var ErrPasswordAlreadySet = errors.New("password already set")
 
 // HashPassword returns an Argon2id PHC string suitable for storing
 // in users.password_hash. Legacy bcrypt rows still verify (see
@@ -217,8 +214,7 @@ func HashPassword(pw string) (string, error) {
 // email.
 //
 // Returns ErrPasswordNotSet when the user exists but never set a
-// password — the caller should route that user through
-// SetInitialPassword.
+// password; the caller must treat it as invalid credentials.
 //
 // User.OrgID and User.Role are populated the same way Login used to
 // populate them: the only-membership pin for single-org users, NULL
@@ -263,7 +259,10 @@ func VerifyPassword(ctx context.Context, db *sql.DB, identifier, password string
 		return User{}, err
 	}
 	if !hash.Valid {
-		return u, ErrPasswordNotSet
+		// Same timing as a wrong password so a password-less account
+		// can't be told apart from the response latency either.
+		SpendVerifyTime(password)
+		return User{ID: u.ID}, ErrPasswordNotSet
 	}
 	ok, needsRehash, vErr := verifySecret(hash.String, password)
 	if vErr != nil {
@@ -325,59 +324,6 @@ func CompleteLogin(ctx context.Context, w sessionWriter, u User, factors []Facto
 		return "", err
 	}
 	return token, nil
-}
-
-// SetInitialPassword assigns a first password to an account that was
-// created without one and immediately creates a session, so the caller can
-// issue the cookie in the same round-trip. Refuses if a password is already
-// set — to change a password, an arranger must reset it first.
-func SetInitialPassword(ctx context.Context, db *sql.DB, username, password string) (User, string, error) {
-	var (
-		u    User
-		hash sql.NullString
-	)
-	err := db.QueryRowContext(ctx, `
-		SELECT id, username, is_admin, is_support, password_hash, COALESCE(email,''), (email_verified <> 0) FROM users WHERE username = $1
-	`, username).Scan(&u.ID, &u.Username, &u.IsAdmin, &u.Support, &hash, &u.Email, &u.EmailVerified)
-	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", ErrInvalidCredentials
-	}
-	if err != nil {
-		return User{}, "", err
-	}
-	if hash.Valid {
-		return User{}, "", ErrPasswordAlreadySet
-	}
-	h, err := HashPassword(password)
-	if err != nil {
-		return User{}, "", err
-	}
-	// Clear password_is_default — this is the user setting a real
-	// password for the first time, so the "you're still on the seeded
-	// default" banner is no longer relevant.
-	if _, err := db.ExecContext(ctx,
-		`UPDATE users SET password_hash = $1, password_is_default = 0, password_set_by_admin = 0 WHERE id = $2`,
-		h, u.ID); err != nil {
-		return User{}, "", err
-	}
-	active, role, err := resolveInitialActiveOrg(ctx, db, u.ID)
-	if err != nil {
-		return User{}, "", err
-	}
-	if active.Valid {
-		v := active.Int64
-		u.OrgID = &v
-	}
-	if u.IsAdmin {
-		u.Role = u.AdminRole()
-	} else {
-		u.Role = role
-	}
-	token, err := newSession(ctx, db, u.ID, "", "", active)
-	if err != nil {
-		return User{}, "", err
-	}
-	return u, token, nil
 }
 
 // sessionWriter is the narrow interface newSession needs — both
@@ -457,7 +403,7 @@ func resolveInitialActiveOrg(ctx context.Context, db *sql.DB, userID int64) (sql
 }
 
 // StampSessionMeta best-effort writes UA + IP onto an existing
-// session row. Used right after Login / SetInitialPassword / signup
+// session row. Used right after Login / password reset / signup
 // to backfill the request-context metadata that the lower-level
 // session creator can't see. Errors are swallowed — these columns
 // are surface state, not auth-critical.

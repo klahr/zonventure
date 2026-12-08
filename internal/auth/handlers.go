@@ -238,9 +238,8 @@ func (h *Handlers) userResponse(ctx context.Context, u User) whoamiResponse {
 	return resp
 }
 
-// Login validates credentials and sets the session cookie. Players whose
-// arranger hasn't yet set a password receive a 409 with code
-// "password_not_set" so the client can switch to the set-password flow.
+// Login validates credentials and sets the session cookie. Accounts
+// without a password get the same generic 401 as a wrong password.
 //
 // Failed attempts feed h.Limiter so credential stuffing slows down to a
 // crawl after a handful of misses (per (ip, user) and per ip). Locked
@@ -281,24 +280,22 @@ func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := VerifyPassword(r.Context(), h.DB, req.Username, req.Password)
-	if errors.Is(err, ErrPasswordNotSet) {
-		Record(r.Context(), h.DB, AuditEvent{
-			Event: EventLogin, OK: false, Username: req.Username, IP: ip, UserAgent: ua,
-			Reason: ReasonPasswordNotSet,
-		})
-		httpx.JSON(w, http.StatusConflict, map[string]string{
-			"error": "password not set — choose one now",
-			"code":  "password_not_set",
-		})
-		return
-	}
-	if errors.Is(err, ErrInvalidCredentials) {
+	// A password-less account (SSO user, pending invitee, imported
+	// member) answers exactly like a wrong password: a distinct
+	// response would let anyone enumerate those accounts. The audit
+	// row keeps the real reason for the owner's activity log. A first
+	// password is only set through the emailed invite/reset token.
+	if errors.Is(err, ErrPasswordNotSet) || errors.Is(err, ErrInvalidCredentials) {
 		locked, retry := h.Limiter.RecordFailure(ip, req.Username)
-		logx.Warn("auth.login.fail", "ip", ip, "username", req.Username, "reason", "invalid_credentials")
+		reason := ReasonInvalidCreds
+		if errors.Is(err, ErrPasswordNotSet) {
+			reason = ReasonPasswordNotSet
+		}
+		logx.Warn("auth.login.fail", "ip", ip, "username", req.Username, "reason", reason)
 		metrics.AuthLogins.WithLabelValues("fail").Inc()
 		ev := AuditEvent{
 			Event: EventLogin, OK: false, Username: req.Username, IP: ip, UserAgent: ua,
-			Reason: ReasonInvalidCreds,
+			Reason: reason,
 		}
 		if u.ID != 0 {
 			ev.UserID = &u.ID
@@ -367,69 +364,6 @@ func writeRateLimited(w http.ResponseWriter, retry time.Duration) {
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	httpx.Error(w, http.StatusTooManyRequests, "too many attempts, try again later")
-}
-
-// SetPassword handles the first-time password set for accounts created
-// without one (typically players invited by an arranger, or a previously
-// reset account). Succeeds exactly once per account.
-//
-// Throttled by the same limiter as Login so an attacker can't mine
-// usernames-with-no-password by retrying ErrInvalidCredentials.
-func (h *Handlers) SetPassword(w http.ResponseWriter, r *http.Request) {
-	var req loginRequest
-	if !httpx.DecodeJSON(w, r, &req) {
-		return
-	}
-	if err := ValidatePassword(req.Password); err != nil {
-		httpx.Error(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	ip := ClientIP(r)
-	ua := UserAgent(r)
-	if ok, retry := h.Limiter.Allow(ip, req.Username); !ok {
-		Record(r.Context(), h.DB, AuditEvent{
-			Event: EventSetPassword, OK: false, Username: req.Username, IP: ip, UserAgent: ua,
-			Reason: ReasonRateLimited,
-		})
-		writeRateLimited(w, retry)
-		return
-	}
-	u, token, err := SetInitialPassword(r.Context(), h.DB, req.Username, req.Password)
-	if errors.Is(err, ErrInvalidCredentials) {
-		locked, retry := h.Limiter.RecordFailure(ip, req.Username)
-		logx.Warn("auth.setpassword.fail", "ip", ip, "username", req.Username, "reason", "invalid_credentials")
-		Record(r.Context(), h.DB, AuditEvent{
-			Event: EventSetPassword, OK: false, Username: req.Username, IP: ip, UserAgent: ua,
-			Reason: ReasonInvalidCreds,
-		})
-		if locked {
-			writeRateLimited(w, retry)
-			return
-		}
-		// Username not found — be generic so we don't leak existence.
-		httpx.Error(w, http.StatusUnauthorized, "invalid credentials")
-		return
-	}
-	if errors.Is(err, ErrPasswordAlreadySet) {
-		Record(r.Context(), h.DB, AuditEvent{
-			Event: EventSetPassword, OK: false, Username: req.Username, IP: ip, UserAgent: ua,
-			Reason: ReasonPasswordAlreadySet,
-		})
-		httpx.Error(w, http.StatusConflict, "password already set — log in with your existing password")
-		return
-	}
-	if err != nil {
-		httpx.Error(w, http.StatusInternalServerError, "set-password failed")
-		return
-	}
-	h.Limiter.RecordSuccess(ip, req.Username)
-	Record(r.Context(), h.DB, AuditEvent{
-		Event: EventSetPassword, OK: true, UserID: &u.ID, Username: u.Username, IP: ip, UserAgent: ua,
-		Reason: ReasonSuccess,
-	})
-	StampSessionMeta(r.Context(), h.DB, token, ua, ip)
-	SetCookie(w, token, CookieSecure(r, h.SecureCookie))
-	httpx.JSON(w, http.StatusOK, h.userResponse(r.Context(), u))
 }
 
 // Logout clears the cookie and removes the server-side session row.
