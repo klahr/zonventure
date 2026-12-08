@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, Pause, Play, Search, Trash2 } from "lucide-react";
 import { isGlobalAdmin } from "@zonventure/api";
 import { useSession } from "../../session.tsx";
@@ -9,6 +9,10 @@ import "./admin.css";
 
 const LEVELS = ["DEBUG", "INFO", "WARN", "ERROR"] as const;
 const MAX_BUFFER = 5000;
+/** The newest lines drawn; the filter still searches the whole buffer. */
+const MAX_RENDER = 500;
+/** How often streaming entries repaint the view. */
+const REPAINT_MS = 250;
 const rank = (l: string) => ({ DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 })[String(l || "INFO").toUpperCase()] ?? 1;
 
 function matches(e: LogEntry, needle: string): boolean {
@@ -72,14 +76,14 @@ export function LogsPage() {
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
 
-  // Many entries can land in one frame; paint once per frame.
-  const frame = useRef(0);
+  // Entries can stream in fast; paint at most every REPAINT_MS.
+  const frame = useRef<ReturnType<typeof setTimeout>>(undefined);
   const repaint = useCallback(() => {
     if (frame.current) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
+    frame.current = setTimeout(() => {
+      frame.current = undefined;
       setTick((n) => n + 1);
-    });
+    }, REPAINT_MS);
   }, []);
 
   // A backfill skips what is already here; a live entry is always new
@@ -145,8 +149,8 @@ export function LogsPage() {
       ac.abort();
       clearTimeout(timer);
       ws?.close();
-      cancelAnimationFrame(frame.current);
-      frame.current = 0;
+      clearTimeout(frame.current);
+      frame.current = undefined;
     };
   }, [ingest]);
 
@@ -154,7 +158,8 @@ export function LogsPage() {
   const floor = rank(minLevel);
   const all = buffer.current;
   const upto = pausedAt === null ? all.length : Math.min(pausedAt, all.length);
-  const shown = all.slice(0, upto).filter((e) => rank(e.level) >= floor && (!needle || matches(e, needle)));
+  const matching = all.slice(0, upto).filter((e) => rank(e.level) >= floor && (!needle || matches(e, needle)));
+  const shown = matching.length > MAX_RENDER ? matching.slice(-MAX_RENDER) : matching;
   const waiting = all.length - upto;
 
   useLayoutEffect(() => {
@@ -239,14 +244,12 @@ export function LogsPage() {
             {shown.length === 0 ? (
               <div className="adm-term__empty">{all.length === 0 ? t.t("Waiting for log entries…") : t.t("No entries match.")}</div>
             ) : (
-              shown.map((e) => (
-                <div key={e.key} className={`adm-term__line is-${String(e.level || "INFO").toLowerCase()}`}>
-                  <span className="adm-term__ts" title={e.ts}>{stamp(e.ts)}</span> <span className="adm-term__lvl">{String(e.level || "INFO").padEnd(5)}</span> {e.msg}
-                  {(e.attrs ?? []).map((a, j) => (
-                    <span key={j}> <span className="adm-term__k">{a.k}</span>=<span className="adm-term__v">{attrText(a.v)}</span></span>
-                  ))}
-                </div>
-              ))
+              <>
+                {matching.length > shown.length && (
+                  <div className="adm-term__empty">{t.t("Showing the latest {{n}} of {{total}} entries — filter to find older ones.", { n: shown.length, total: matching.length })}</div>
+                )}
+                {shown.map((e) => <LogLine key={e.key} e={e} />)}
+              </>
             )}
           </div>
           {!atBottom && (
@@ -257,3 +260,15 @@ export function LogsPage() {
     </div>
   );
 }
+
+/** One entry; a buffered entry never changes, so it renders once. */
+const LogLine = memo(function LogLine({ e }: { e: LogEntry }) {
+  return (
+    <div className={`adm-term__line is-${String(e.level || "INFO").toLowerCase()}`}>
+      <span className="adm-term__ts" title={e.ts}>{stamp(e.ts)}</span> <span className="adm-term__lvl">{String(e.level || "INFO").padEnd(5)}</span> {e.msg}
+      {(e.attrs ?? []).map((a, j) => (
+        <span key={j}> <span className="adm-term__k">{a.k}</span>=<span className="adm-term__v">{attrText(a.v)}</span></span>
+      ))}
+    </div>
+  );
+});

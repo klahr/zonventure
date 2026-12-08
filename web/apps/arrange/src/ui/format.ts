@@ -28,10 +28,18 @@ export function zoneSuffix(): string {
   return tz ? ` (${tz})` : "";
 }
 
+// Building an Intl formatter is far dearer than using one; lists format a row at a time.
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+
 /** "29 Sep 2026, 09:06" — 24-hour, in the viewer's own zone. */
 export function fmtDateTime(s: string | null | undefined, locale?: string): string {
   const d = toDate(s);
-  return d ? d.toLocaleString(regional(locale), { dateStyle: "medium", timeStyle: "short", hour12: false }) : "—";
+  if (!d) return "—";
+  const loc = regional(locale);
+  let f = dateTimeFormats.get(loc ?? "");
+  if (!f) dateTimeFormats.set(loc ?? "", (f = new Intl.DateTimeFormat(loc, { dateStyle: "medium", timeStyle: "short", hour12: false })));
+  return f.format(d);
 }
 
 export function fmtDate(s: string | null | undefined, locale?: string): string {
@@ -65,7 +73,8 @@ export function relTime(s: string | null | undefined, locale?: string): string {
   if (!d) return "";
   const sec = (d.getTime() - Date.now()) / 1000;
   const abs = Math.abs(sec);
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  let rtf = relativeFormats.get(locale ?? "");
+  if (!rtf) relativeFormats.set(locale ?? "", (rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })));
   const units: [Intl.RelativeTimeFormatUnit, number][] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
   for (const [unit, size] of units) if (abs >= size) return rtf.format(Math.round(sec / size), unit);
   return rtf.format(0, "minute");

@@ -16,7 +16,7 @@ type Named = Pick<Team, "id" | "name" | "email">;
  * Every email the event sends uses the theme: invitations, emails from
  * steps during the game, and these.
  */
-export function EmailsCard({ event, teams, from, refresh }: { event: Info; teams: Named[]; from: string; refresh: number }) {
+export function EmailsCard({ event, teams, from, refresh }: { event: Info; teams: Named[]; from: string; refresh: string }) {
   const t = useT();
   const toast = useToast();
   // Re-read with the event's activity: teams added, an address saved, invitations sent.

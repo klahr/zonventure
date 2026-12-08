@@ -88,7 +88,13 @@ export function EventControlPage({ id }: { id: number }) {
   const active = useMemo(() => new Set([...filter].filter((fid) => teams.some((tm) => tm.id === fid))), [filter, teams]);
   const matches = (teamId: number | undefined) => active.size === 0 || teamId === undefined || active.has(teamId);
   const visibleTeams = useMemo(() => teams.filter((tm) => active.size === 0 || active.has(tm.id)), [teams, active]);
-  const mapTeams = useMemo<MapTeam[]>(() => visibleTeams.map((tm) => ({ id: tm.id, name: tm.name, color: colorOf.get(tm.id)! })), [visibleTeams, colorOf]);
+  // A detail push brings every team anew; the map redraws only when who it shows, or how, changed.
+  const mapKey = visibleTeams.map((tm) => `${tm.id}\u0000${tm.name}\u0000${colorOf.get(tm.id)}`).join("\u0001");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const mapTeams = useMemo<MapTeam[]>(() => visibleTeams.map((tm) => ({ id: tm.id, name: tm.name, color: colorOf.get(tm.id)! })), [mapKey]);
+  const zonesKey = JSON.stringify(d?.graph?.zones ?? []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const zones = useMemo(() => d?.graph?.zones ?? [], [zonesKey]);
 
   const setFilter = (next: Set<number>) => {
     filters.set(id, next);
@@ -288,7 +294,7 @@ export function EventControlPage({ id }: { id: number }) {
           <Leaderboard detail={d} offset={offset} teams={visibleTeams} colorOf={colorOf} canWithdraw={canWithdraw} onWithdraw={withdraw} onReturn={unwithdraw} onOpen={setOpenTeam} />
         </Card>
         <Card title={t.t("Map")}>
-          <ControlMap eventId={id} zones={d.graph?.zones ?? []} teams={mapTeams} tracks={tracks.data ?? []} />
+          <ControlMap eventId={id} zones={zones} teams={mapTeams} tracks={tracks.data ?? []} />
         </Card>
         <Card title={t.t("Activity")}>
           <div className="cc-scroll">
@@ -310,10 +316,9 @@ function Elapsed({ event, offset }: { event: EventInfo; offset: number }) {
   return <>{fmtElapsedShort(elapsedSeconds(event, offset, now))}</>;
 }
 
-/** The event page's feed, re-rendered on the clock so "5m ago" keeps up. */
+/** The event page's feed; each line's "5m ago" ticks on its own. */
 function LiveFeed({ items, detail }: { items: Activity[]; detail: EventDetail }) {
-  useNow();
-  return <ActivityFeed items={items} event={detail.event} graph={detail.graph} />;
+  return <ActivityFeed items={items} event={detail.event} graph={detail.graph} ago={TickingAgo} />;
 }
 
 const joined = (tm: Team) => !!tm.completed_at || (tm.members ?? []).some((m) => m.last_login_at);

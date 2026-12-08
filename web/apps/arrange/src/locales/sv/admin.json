@@ -206,6 +206,7 @@
   "This is your own organisation's listing: someone outside it has to review it.": "Det här är din egen organisations innehåll: någon utanför den måste granska det.",
   "This listing isn't waiting for review any more: someone has decided it, or it was changed.": "Innehållet väntar inte längre på granskning: någon har redan beslutat om det, eller så har det ändrats.",
   "Times in {{zone}}": "Tider i {{zone}}",
+  "Showing the latest {{n}} of {{total}} entries — filter to find older ones.": "Visar de senaste {{n}} av {{total}} poster — filtrera för att hitta äldre.",
   "Unverified": "Ej verifierad",
   "Verified": "Verifierad",
   "Verified creator": "Verifierad skapare",

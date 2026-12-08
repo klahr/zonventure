@@ -59,15 +59,20 @@ export function EventPage({ id }: { id: number }) {
   const connect = useLoad((s) => (quest && orgId ? api.getConnectStatus(orgId, s).catch(() => null) : Promise.resolve(null)), [quest, orgId]);
   const [open, setOpen] = useState<Open>(null);
   const [watchLost, setWatchLost] = useState(false);
-  const [activityKey, setActivityKey] = useState(0);
+  // What isn't pushed is re-read: at once after this page's own changes
+  // (reloadKey), and at most every PUSH_REREAD_MS while activity streams in.
+  const [reloadKey, setReloadKey] = useState(0);
+  const [pushKey, setPushKey] = useState(0);
+  const activityKey = reloadKey + pushKey;
   const now = useNow(30_000);
 
   // Messages, photos and statistics aren't pushed; a burst of activity re-reads them once.
   const sideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { reload: reloadMessages } = messages;
   const { reload: reloadPhotos } = photos;
   const { reload: reloadStats } = stats;
-  useEffect(() => () => clearTimeout(sideTimer.current), []);
+  useEffect(() => () => { clearTimeout(sideTimer.current); clearTimeout(pushTimer.current); }, []);
   const presence = usePresence();
   useEventWatch(id, (m) => {
     if (presence.take(m)) return;
@@ -76,7 +81,10 @@ export function EventPage({ id }: { id: number }) {
     if (m.kind === "activity") {
       const list = (m.data as { activity?: Activity[] } | undefined)?.activity;
       if (list) activity.set(list);
-      setActivityKey((k) => k + 1);
+      pushTimer.current ??= setTimeout(() => {
+        pushTimer.current = undefined;
+        setPushKey((k) => k + 1);
+      }, PUSH_REREAD_MS);
       clearTimeout(sideTimer.current);
       sideTimer.current = setTimeout(() => { reloadMessages(); reloadPhotos(); reloadStats(); }, 1500);
     }
@@ -85,9 +93,19 @@ export function EventPage({ id }: { id: number }) {
   const reload = useCallback(() => {
     detail.reload();
     activity.reload();
-    setActivityKey((k) => k + 1);
+    setReloadKey((k) => k + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.reload, activity.reload]);
+
+  // The emails card changes only with the teams' addresses and what was sent them.
+  const mailMark = useMemo(
+    () => [...(detail.data?.teams ?? []).map((tm) => `${tm.id}:${tm.email ?? ""}`), ...(activity.data ?? []).filter((a) => MAIL_KINDS.test(a.kind)).map((a) => a.id)].join(","),
+    [detail.data?.teams, activity.data],
+  );
+  const feedEvent = useMemo(
+    () => ({ adventure_slug: detail.data?.event.adventure_slug ?? "", adventure_title: adventure.data?.title || detail.data?.event.adventure_title || "" }),
+    [detail.data?.event.adventure_slug, detail.data?.event.adventure_title, adventure.data?.title],
+  );
 
   const name = detail.data ? runLabel(detail.data.event) : null;
   useTopBarTitle(name);
@@ -195,13 +213,13 @@ export function EventPage({ id }: { id: number }) {
           />
         </div>
         <div className="ev-col">
-          <EmailsCard event={event} teams={teams} from={orgName} refresh={activityKey} />
+          <EmailsCard event={event} teams={teams} from={orgName} refresh={`${reloadKey}|${mailMark}`} />
           {messages.data && <MessagesCard event={event} teams={teams} messages={messages.data.messages ?? []} reload={messages.reload} />}
           {files.data && <FilesCard event={event} files={files.data.files ?? []} maxFiles={files.data.max_files} maxSize={files.data.max_size} reload={files.reload} />}
           {photos.data && <PhotosCard event={event} graph={graph} photos={photos.data.photos ?? []} challenges={photos.data.challenges ?? 0} reload={() => { photos.reload(); reload(); }} />}
           <Card title={t.t("Event log")}>
             <div className="ev-scroll">
-              {activity.error ? <ErrorBox message={activity.error} retry={activity.reload} retryLabel={t.t("Retry")} /> : !activity.data ? <Loading label={t.t("Loading…")} /> : <ActivityFeed items={activity.data} event={{ adventure_slug: event.adventure_slug, adventure_title: adv?.title || event.adventure_title || "" }} graph={graph} />}
+              {activity.error ? <ErrorBox message={activity.error} retry={activity.reload} retryLabel={t.t("Retry")} /> : !activity.data ? <Loading label={t.t("Loading…")} /> : <ActivityFeed items={activity.data} event={feedEvent} graph={graph} now={now} />}
             </div>
           </Card>
         </div>
@@ -228,6 +246,11 @@ export function EventPage({ id }: { id: number }) {
     </Page>
   );
 }
+
+/** How often streaming activity re-reads the hosted games and an open team's log. */
+const PUSH_REREAD_MS = 5000;
+/** Activity that changes the emails card: emails and invitations sent. */
+const MAIL_KINDS = /^(email|invitations)\./;
 
 /** The time now, ticking every `ms`, for clocks and the stuck check between pushes. */
 function useNow(ms: number) {

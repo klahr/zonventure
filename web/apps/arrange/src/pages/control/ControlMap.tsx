@@ -30,7 +30,11 @@ export function ControlMap({ eventId, zones, teams, tracks }: { eventId: number;
   const libRef = useRef<MapLib | null>(null);
   const touched = useRef(false);
   // One marker per track: a team's, or each group's while it is split up.
-  const teamMarkers = useRef(new Map<string, { marker: Marker; key: string }>());
+  const teamMarkers = useRef(new Map<string, { marker: Marker; key: string; at: string }>());
+  // Tracks come as the whole history each push: each trail's runs are kept
+  // until it grows, and the GeoJSON is swapped only when a trail changed.
+  const trails = useRef(new Map<string, { n: number; last: string; runs: [number, number][][] }>());
+  const drawn = useRef("");
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -98,6 +102,8 @@ export function ControlMap({ eventId, zones, teams, tracks }: { eventId: number;
       mapRef.current?.remove();
       mapRef.current = null;
       teamMarkers.current.clear();
+      trails.current.clear();
+      drawn.current = "";
     };
     // The map is made once per event; a language switch keeps it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -127,14 +133,30 @@ export function ControlMap({ eventId, zones, teams, tracks }: { eventId: number;
       if (!had || lastSeen(tr) >= lastSeen(had)) newest.set(trackId(tr), tr);
     }
     const current = [...newest.values()];
-    (map.getSource("tracks") as GeoJSONSource | undefined)?.setData({
-      type: "FeatureCollection",
-      features: shown.map((tr) => ({
-        type: "Feature" as const,
-        properties: { color: byId.get(tr.team_id)!.color },
-        geometry: { type: "MultiLineString" as const, coordinates: trailRuns(tr.points!) },
-      })),
-    });
+    // A trail grows at its end: its first fix and length tell one from another.
+    const trailKey = (tr: Track) => `${trackId(tr)}@${tr.points![0]!.server_ts}`;
+    const sig = shown.map((tr) => `${trailKey(tr)}:${tr.points!.length}:${lastSeen(tr)}:${byId.get(tr.team_id)!.color}`).join("|");
+    const source = map.getSource("tracks") as GeoJSONSource | undefined;
+    if (source && sig !== drawn.current) {
+      const seen = new Set<string>();
+      const features = shown.map((tr) => {
+        const k = trailKey(tr);
+        seen.add(k);
+        let c = trails.current.get(k);
+        if (!c || c.n !== tr.points!.length || c.last !== lastSeen(tr)) {
+          c = { n: tr.points!.length, last: lastSeen(tr), runs: trailRuns(tr.points!) };
+          trails.current.set(k, c);
+        }
+        return {
+          type: "Feature" as const,
+          properties: { color: byId.get(tr.team_id)!.color },
+          geometry: { type: "MultiLineString" as const, coordinates: c.runs },
+        };
+      });
+      for (const k of trails.current.keys()) if (!seen.has(k)) trails.current.delete(k);
+      source.setData({ type: "FeatureCollection", features });
+      drawn.current = sig;
+    }
     const keep = new Set<string>();
     for (const tr of current) {
       const tm = byId.get(tr.team_id)!;
@@ -148,9 +170,13 @@ export function ControlMap({ eventId, zones, teams, tracks }: { eventId: number;
         entry = undefined;
       }
       if (!entry) {
-        entry = { marker: new lib.Marker({ element: teamMarker(tm, tr.avatar_url, tr.group_label) }).setLngLat([last.lng, last.lat]).setPopup(new lib.Popup({ offset: 18 })).addTo(map), key };
+        entry = { marker: new lib.Marker({ element: teamMarker(tm, tr.avatar_url, tr.group_label) }).setLngLat([last.lng, last.lat]).setPopup(new lib.Popup({ offset: 18 })).addTo(map), key, at: "" };
         teamMarkers.current.set(id, entry);
       }
+      // Its popup is rebuilt only for a new fix (or another language).
+      const at = `${last.server_ts}|${t.current()}`;
+      if (entry.at === at) continue;
+      entry.at = at;
       entry.marker.setLngLat([last.lng, last.lat]);
       const pop = document.createElement("div");
       const name = document.createElement("strong");

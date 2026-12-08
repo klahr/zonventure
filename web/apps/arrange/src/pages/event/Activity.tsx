@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ComponentType, type ReactNode } from "react";
 import { useT } from "../../i18n.tsx";
 import { fmtAgo, fmtDateTime, relTime, toDate } from "../../ui/index.ts";
 import type { Activity, EventGraph, EventInfo } from "./api.ts";
@@ -15,13 +15,19 @@ export function Ago({ at }: { at: string }) {
   return <time dateTime={at} title={fmtDateTime(at, loc)}>{old ? relTime(at, loc) : fmtAgo(at, t.t, loc)}</time>;
 }
 
-/** The event's activity, newest first, as readable lines. */
-export function ActivityFeed({ items, event, graph }: { items: Activity[]; event: Info; graph: EventGraph | null | undefined }) {
+type AgoType = ComponentType<{ at: string }>;
+
+/**
+ * The event's activity, newest first, as readable lines. A push brings
+ * the whole list anew, so a line re-renders only when what it shows
+ * changed, or with now (for its "5m ago"); ago may tick on its own instead.
+ */
+export function ActivityFeed({ items, event, graph, now, ago = Ago }: { items: Activity[]; event: Info; graph: EventGraph | null | undefined; now?: number; ago?: AgoType }) {
   const t = useT();
   if (items.length === 0) return <p className="cs-muted">{t.t("No activity yet.")}</p>;
   return (
     <ul className="ev-feed">
-      {items.map((e) => <ActivityLine key={e.id} e={e} event={event} graph={graph} />)}
+      {items.map((e) => <ActivityLine key={e.id} e={e} slug={event.adventure_slug} title={event.adventure_title} step={stepTitle(graph, str(e.payload?.node))} now={now} ago={ago} />)}
     </ul>
   );
 }
@@ -29,17 +35,22 @@ export function ActivityFeed({ items, event, graph }: { items: Activity[]; event
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
-function ActivityLine({ e, event, graph }: { e: Activity; event: Info; graph: EventGraph | null | undefined }) {
+type LineProps = { e: Activity; slug: string; title: string | undefined; step: string; now?: number; ago: AgoType };
+
+// A logged entry doesn't change; only the team's current name comes with it.
+const sameLine = (a: LineProps, b: LineProps) =>
+  a.e.id === b.e.id && a.e.team_name === b.e.team_name && a.slug === b.slug && a.title === b.title && a.step === b.step && a.now === b.now && a.ago === b.ago;
+
+const ActivityLine = memo(function ActivityLine({ e, slug, title, step, ago: AgoAt }: LineProps) {
   const t = useT();
   const p = e.payload ?? {};
-  const step = stepTitle(graph, str(p.node));
   const team = <strong>{e.team_name || ""}</strong>;
   let badge: Badge = "neutral", symbol = "•", meta = "";
   let msg: ReactNode;
   switch (e.kind) {
     case "event.created":
       badge = "brand"; symbol = "+";
-      msg = <>{t.t("Event created for ")}<strong>{(event.adventure_slug === p.adventure_slug && event.adventure_title) || str(p.adventure_slug)}</strong></>;
+      msg = <>{t.t("Event created for ")}<strong>{(slug === p.adventure_slug && title) || str(p.adventure_slug)}</strong></>;
       break;
     case "event.started": badge = "good"; symbol = "▶"; msg = t.t("Event started"); break;
     case "event.paused": symbol = "‖"; msg = t.t("Event paused"); break;
@@ -127,7 +138,7 @@ function ActivityLine({ e, event, graph }: { e: Activity; event: Info; graph: Ev
         <span>{msg}</span>
         {line && <span className="ev-feed__meta">{line}</span>}
       </div>
-      <Ago at={e.created_at} />
+      <AgoAt at={e.created_at} />
     </li>
   );
-}
+}, sameLine);
