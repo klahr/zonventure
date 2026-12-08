@@ -356,33 +356,16 @@ func (h *Handlers) finishOf(ctx context.Context, eventID, teamID int64) (*PlayFi
 // of how many: a party's earlier games do not count. Rank is 0 when the
 // team is not ranked.
 func (h *Handlers) gameRank(ctx context.Context, eventID, teamID int64) (rank, teams int, err error) {
-	rows, err := h.DB.QueryContext(ctx, `
-		SELECT o.id FROM teams t JOIN teams o ON o.event_id = t.event_id AND o.round IS NOT DISTINCT FROM t.round
-		WHERE t.id = $1`, teamID)
-	if err != nil {
+	var round sql.NullInt64
+	if err := h.DB.QueryRowContext(ctx, `SELECT round FROM teams WHERE id = $1`, teamID).Scan(&round); err != nil {
 		return 0, 0, err
 	}
-	game := map[int64]bool{}
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, 0, err
-		}
-		game[id] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, 0, err
-	}
-	ranked, err := h.engine().EventRanking(ctx, eventID)
+	// Ranked in SQL by game, so a party's history is not read and dropped.
+	ranked, err := h.engine().GameRanking(ctx, eventID, round)
 	if err != nil {
 		return 0, 0, err
 	}
 	for _, r := range ranked {
-		if !game[r.TeamID] {
-			continue
-		}
 		teams++
 		if r.TeamID == teamID {
 			rank = teams

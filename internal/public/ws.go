@@ -2,6 +2,7 @@ package public
 
 import (
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -41,25 +42,36 @@ func (h *Handlers) WSLive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	events, unsub := h.Hub.Subscribe(ws.EventTopic(eventID), ws.PositionsTopic(eventID))
-	defer unsub()
+	// Two subscriptions: a change to the event rebuilds the snapshot,
+	// while a location ping — about once a second all event long —
+	// moves nothing on it, so it only re-sends the (cached) tracks.
+	changes, unsubChanges := h.Hub.Subscribe(ws.EventTopic(eventID))
+	defer unsubChanges()
+	pings, unsubPings := h.Hub.Subscribe(ws.PositionsTopic(eventID))
+	defer unsubPings()
 
-	push := func() {
-		snap, _, status, _ := h.buildLive(conn.Context(), token)
-		if status == http.StatusOK {
-			conn.SendKind("snapshot", snap)
+	// show_map may flip at runtime: each snapshot refreshes it.
+	var mapOn atomic.Bool
+	mapOn.Store(showMap != 0)
+	pushTracks := func() {
+		if !mapOn.Load() {
+			return
 		}
-		// show_map may flip at runtime — read the latest state from the
-		// snapshot rather than the cached initial value.
-		if snap.ShowMap {
-			tracks, tStatus, _ := h.buildTracks(conn.Context(), eventID)
-			if tStatus == http.StatusOK {
-				conn.SendKind("tracks", tracks)
-			}
+		tracks, status, _ := h.buildTracks(conn.Context(), eventID)
+		if status == http.StatusOK {
+			conn.SendKind("tracks", tracks)
 		}
 	}
+	push := func() {
+		// Shared with every other viewer of this board (liveFrame).
+		frame, on, status := h.liveFrame(conn.Context(), token, eventID)
+		if status == http.StatusOK {
+			mapOn.Store(on)
+			conn.Send(frame)
+		}
+		pushTracks()
+	}
 	push()
-	_ = showMap // retained above only for a future optimisation path.
 
 	// The client never sends anything, but the connection must still be
 	// read: the ping in ws.Conn only sees its pong while a Read is in
@@ -92,7 +104,8 @@ func (h *Handlers) WSLive(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	ws.Coalesce(conn.Context(), events, time.Second, push)
+	go ws.Coalesce(conn.Context(), pings, time.Second, pushTracks)
+	ws.Coalesce(conn.Context(), changes, time.Second, push)
 }
 
 // liveHeartbeat is how often WSLive sends a heartbeat frame. live.html

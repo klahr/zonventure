@@ -70,6 +70,18 @@ func SortRanking(rs []Ranked) {
 // EventRanking ranks a graph event's teams that have started, leaving
 // out withdrawn ones.
 func (e *Engine) EventRanking(ctx context.Context, eventID int64) ([]Ranked, error) {
+	return e.rankEvent(ctx, eventID, nil)
+}
+
+// GameRanking is EventRanking for one game of the event: only the teams
+// whose round is round (NULL for teams outside any party game). A party
+// event plays game after game, so ranking the whole event to keep one
+// game's teams would read every earlier game too.
+func (e *Engine) GameRanking(ctx context.Context, eventID int64, round sql.NullInt64) ([]Ranked, error) {
+	return e.rankEvent(ctx, eventID, &round)
+}
+
+func (e *Engine) rankEvent(ctx context.Context, eventID int64, round *sql.NullInt64) ([]Ranked, error) {
 	var graphID sql.NullInt64
 	if err := e.DB.QueryRowContext(ctx, `SELECT graph_id FROM events WHERE id = $1`, eventID).Scan(&graphID); err != nil {
 		return nil, err
@@ -81,14 +93,26 @@ func (e *Engine) EventRanking(ctx context.Context, eventID int64) ([]Ranked, err
 			return nil, err
 		}
 	}
-	return ranking(ctx, e.DB, g, eventID)
+	return ranking(ctx, e.DB, g, eventID, round)
 }
 
-func ranking(ctx context.Context, q Querier, g *graph.Graph, eventID int64) ([]Ranked, error) {
+// gameFilter narrows a query on teams t to one game when round is set:
+// the SQL to append and its argument list after eventID.
+func gameFilter(round *sql.NullInt64, args ...any) (string, []any) {
+	if round == nil {
+		return "", args
+	}
+	args = append(args, *round)
+	return " AND t.round IS NOT DISTINCT FROM $" + strconv.Itoa(len(args)) + "::int", args
+}
+
+// ranking ranks the event's teams; round, when non-nil, keeps one game's.
+func ranking(ctx context.Context, q Querier, g *graph.Graph, eventID int64, round *sql.NullInt64) ([]Ranked, error) {
+	filter, args := gameFilter(round, eventID)
 	rows, err := q.QueryContext(ctx, `
 		SELECT t.id, t.name, s.score - s.penalty_score, s.completed_at
 		FROM team_graph_state s JOIN teams t ON t.id = s.team_id
-		WHERE s.event_id = $1 AND t.withdrawn_at IS NULL AND NOT s.cheated`, eventID)
+		WHERE s.event_id = $1 AND t.withdrawn_at IS NULL AND NOT s.cheated`+filter, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading scores: %w", err)
 	}
@@ -108,7 +132,7 @@ func ranking(ctx context.Context, q Querier, g *graph.Graph, eventID int64) ([]R
 	}
 	if g != nil {
 		if node, block, target, ok := tiebreakOf(g); ok {
-			guesses, err := tiebreakGuesses(ctx, q, eventID, node, block)
+			guesses, err := tiebreakGuesses(ctx, q, eventID, node, block, round)
 			if err != nil {
 				return nil, err
 			}
@@ -136,10 +160,11 @@ func tiebreakOf(g *graph.Graph) (node, block string, target float64, ok bool) {
 }
 
 // tiebreakGuesses is each team's tie-breaker answer.
-func tiebreakGuesses(ctx context.Context, q Querier, eventID int64, node, block string) (map[int64]float64, error) {
+func tiebreakGuesses(ctx context.Context, q Querier, eventID int64, node, block string, round *sql.NullInt64) (map[int64]float64, error) {
+	filter, args := gameFilter(round, eventID, node, block)
 	rows, err := q.QueryContext(ctx, `
 		SELECT p.team_id, p.choice FROM team_block_picks p JOIN teams t ON t.id = p.team_id
-		WHERE t.event_id = $1 AND p.node = $2 AND p.block_id = $3`, eventID, node, block)
+		WHERE t.event_id = $1 AND p.node = $2 AND p.block_id = $3`+filter, args...)
 	if err != nil {
 		return nil, fmt.Errorf("reading tie-breaks: %w", err)
 	}

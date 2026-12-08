@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"sync"
 	"time"
 )
 
@@ -163,27 +164,40 @@ func AppendDB(ctx context.Context, db *sql.DB, eventID, teamID int64, kind strin
 	return h, tx.Commit()
 }
 
-// StandingOf reads a team's standing as the leaderboard does.
-func StandingOf(ctx context.Context, q Querier, teamID int64) (Standing, error) {
+// standingCols are the columns scanStanding reads, from teams t LEFT
+// JOIN team_graph_state s.
+const standingCols = `COALESCE(s.score, 0), COALESCE(s.penalty_score, 0), COALESCE(s.penalty_seconds, 0),
+	       s.completed_at, s.outcome, t.withdrawn_at`
+
+// scanStanding scans standingCols, after any leading columns in dest.
+func scanStanding(row interface{ Scan(...any) error }, dest ...any) (Standing, error) {
 	var (
 		st        Standing
 		completed sql.NullTime
 		outcome   sql.NullString
 		withdrawn sql.NullString
 	)
-	err := q.QueryRowContext(ctx, `
-		SELECT COALESCE(s.score, 0), COALESCE(s.penalty_score, 0), COALESCE(s.penalty_seconds, 0),
-		       s.completed_at, s.outcome, t.withdrawn_at
-		FROM teams t LEFT JOIN team_graph_state s ON s.team_id = t.id
-		WHERE t.id = $1`, teamID).Scan(&st.Points, &st.PenaltyScore, &st.PenaltySeconds, &completed, &outcome, &withdrawn)
-	if err != nil {
-		return st, fmt.Errorf("results: team %d: %w", teamID, err)
+	dest = append(dest, &st.Points, &st.PenaltyScore, &st.PenaltySeconds, &completed, &outcome, &withdrawn)
+	if err := row.Scan(dest...); err != nil {
+		return st, err
 	}
 	if completed.Valid {
 		st.CompletedAt = completed.Time.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 	}
 	st.Outcome = outcome.String
 	st.Withdrawn = withdrawn.Valid && withdrawn.String != ""
+	return st, nil
+}
+
+// StandingOf reads a team's standing as the leaderboard does.
+func StandingOf(ctx context.Context, q Querier, teamID int64) (Standing, error) {
+	st, err := scanStanding(q.QueryRowContext(ctx, `
+		SELECT `+standingCols+`
+		FROM teams t LEFT JOIN team_graph_state s ON s.team_id = t.id
+		WHERE t.id = $1`, teamID))
+	if err != nil {
+		return st, fmt.Errorf("results: team %d: %w", teamID, err)
+	}
 	return st, nil
 }
 
@@ -217,26 +231,130 @@ type Report struct {
 	Teams       []TeamCheck `json:"teams"`
 }
 
-// Verify recomputes an event's chain, and compares each team's standing
-// now with the last one recorded: an edit to the results tables that
-// skipped the record shows as a team that doesn't match.
-func Verify(ctx context.Context, q interface {
+// verifyQuerier is what Verify reads through.
+type verifyQuerier interface {
 	Querier
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, eventID int64) (Report, error) {
-	rep := Report{Problems: []Problem{}, Teams: []TeamCheck{}}
+}
+
+// Verify recomputes an event's chain, and compares each team's standing
+// now with the last one recorded: an edit to the results tables that
+// skipped the record shows as a team that doesn't match. It always walks
+// the whole chain; the public pages go through verifyCached.
+func Verify(ctx context.Context, q verifyQuerier, eventID int64) (Report, error) {
+	w, err := walkChain(ctx, q, eventID)
+	if err != nil {
+		return Report{}, err
+	}
+	chains.put(eventID, w)
+	return checkTeams(ctx, q, eventID, w)
+}
+
+// verifyCached is Verify reusing the event's last chain walk while the
+// chain's head — its length, last seq and last hash — is unchanged and
+// the walk is under chainRecheck old. The log is append-only (a trigger
+// refuses updates and deletes), so an unchanged head means an unchanged
+// chain; the age bound still re-walks it now and then in case something
+// got past the trigger. Teams' current standings are read every time:
+// they are what an edit that skipped the record changes.
+func verifyCached(ctx context.Context, q verifyQuerier, eventID int64) (Report, error) {
+	var head chainHead
+	if err := q.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(MAX(seq), 0),
+		       COALESCE((SELECT entry_hash FROM event_result_log WHERE event_id = $1 ORDER BY seq DESC LIMIT 1), '')
+		FROM event_result_log WHERE event_id = $1`, eventID).Scan(&head.count, &head.last, &head.hash); err != nil {
+		return Report{}, err
+	}
+	w, ok := chains.get(eventID, head)
+	if !ok {
+		var err error
+		if w, err = walkChain(ctx, q, eventID); err != nil {
+			return Report{}, err
+		}
+		chains.put(eventID, w)
+	}
+	return checkTeams(ctx, q, eventID, w)
+}
+
+// chainHead identifies an event's chain as it stands: an append moves
+// last and hash, a removal or insertion count.
+type chainHead struct {
+	count, last int64
+	hash        string
+}
+
+// teamRecord is a team's last recorded standing and receipt.
+type teamRecord struct {
+	standing *Standing
+	receipt  string
+}
+
+// chainWalk is the chain recomputed: everything of a Report but the
+// teams' current standings. Shared between callers through chains, so
+// never modified once built.
+type chainWalk struct {
+	head        chainHead
+	at          time.Time
+	headHash    string
+	fingerprint string
+	sealed      bool
+	problems    []Problem
+	teams       map[int64]teamRecord
+}
+
+// chainRecheck is how long a chain walk is reused while its head holds.
+const chainRecheck = 10 * time.Minute
+
+// chainsKept bounds chains: past it, walks older than chainRecheck go
+// when the next is stored.
+const chainsKept = 1024
+
+// chainCache keeps each event's latest chain walk.
+type chainCache struct {
+	mu sync.Mutex
+	m  map[int64]*chainWalk
+}
+
+var chains chainCache
+
+func (c *chainCache) get(eventID int64, head chainHead) (*chainWalk, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	w := c.m[eventID]
+	if w == nil || w.head != head || time.Since(w.at) > chainRecheck {
+		return nil, false
+	}
+	return w, true
+}
+
+func (c *chainCache) put(eventID int64, w *chainWalk) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = map[int64]*chainWalk{}
+	}
+	if len(c.m) >= chainsKept {
+		for id, old := range c.m {
+			if time.Since(old.at) > chainRecheck {
+				delete(c.m, id)
+			}
+		}
+	}
+	c.m[eventID] = w
+}
+
+// walkChain reads and rehashes every entry of the event's chain. Its
+// head is what it read, so a walk racing an append is keyed by the
+// chain it actually saw.
+func walkChain(ctx context.Context, q verifyQuerier, eventID int64) (*chainWalk, error) {
+	w := &chainWalk{at: time.Now(), problems: []Problem{}, teams: map[int64]teamRecord{}}
 	rows, err := q.QueryContext(ctx, `
 		SELECT seq, COALESCE(team_id, 0), team_name, kind, payload, server_time, prev_hash, entry_hash
 		FROM event_result_log WHERE event_id = $1 ORDER BY seq`, eventID)
 	if err != nil {
-		return rep, err
+		return nil, err
 	}
-	type last struct {
-		standing *Standing
-		receipt  string
-		name     string
-	}
-	teams := map[int64]*last{}
+	defer rows.Close()
 	prev, want := "", int64(1)
 	for rows.Next() {
 		var (
@@ -245,25 +363,18 @@ func Verify(ctx context.Context, q interface {
 			at     time.Time
 		)
 		if err := rows.Scan(&e.Seq, &e.TeamID, &e.TeamName, &e.Kind, &e.Payload, &at, &e.PrevHash, &stored); err != nil {
-			rows.Close()
-			return rep, err
+			return nil, err
 		}
 		e.EventID = eventID
 		e.ServerTime = at.UTC().Format(time.RFC3339Nano)
-		rep.Entries++
 		if e.Seq != want || e.PrevHash != prev {
-			rep.Problems = append(rep.Problems, Problem{Seq: e.Seq, Problem: "does not follow the entry before it: one was changed, removed or inserted"})
+			w.problems = append(w.problems, Problem{Seq: e.Seq, Problem: "does not follow the entry before it: one was changed, removed or inserted"})
 		}
 		if e.hash() != stored {
-			rep.Problems = append(rep.Problems, Problem{Seq: e.Seq, TeamID: e.TeamID, Problem: "it was changed after it was recorded"})
+			w.problems = append(w.problems, Problem{Seq: e.Seq, TeamID: e.TeamID, Problem: "it was changed after it was recorded"})
 		}
 		if e.TeamID != 0 {
-			t := teams[e.TeamID]
-			if t == nil {
-				t = &last{}
-				teams[e.TeamID] = t
-			}
-			t.name = e.TeamName
+			t := w.teams[e.TeamID]
 			var p struct {
 				Standing *Standing `json:"standing"`
 			}
@@ -273,48 +384,52 @@ func Verify(ctx context.Context, q interface {
 			if e.Kind == TeamFinished {
 				t.receipt = stored
 			}
+			w.teams[e.TeamID] = t
 		}
 		if e.Kind == EventCompleted || e.Kind == EventCancelled {
-			rep.Sealed, rep.Fingerprint = true, stored
+			w.sealed, w.fingerprint = true, stored
 		}
-		prev, want, rep.Head = stored, e.Seq+1, stored
+		prev, want, w.headHash = stored, e.Seq+1, stored
+		w.head = chainHead{count: w.head.count + 1, last: e.Seq, hash: stored}
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return rep, err
+		return nil, err
 	}
-	if !rep.Sealed {
-		rep.Fingerprint = rep.Head
+	if !w.sealed {
+		w.fingerprint = w.headHash
 	}
+	return w, nil
+}
 
-	// Every team, recorded or not: one with a standing but no record
-	// got it without the game.
-	trows, err := q.QueryContext(ctx, `SELECT id, name FROM teams WHERE event_id = $1 ORDER BY id`, eventID)
+// checkTeams completes a Report from a chain walk with every team,
+// recorded or not — one with a standing but no record got it without
+// the game — reading their current standings in one query.
+func checkTeams(ctx context.Context, q verifyQuerier, eventID int64, w *chainWalk) (Report, error) {
+	rep := Report{
+		Entries: w.head.count, Head: w.headHash, Fingerprint: w.fingerprint, Sealed: w.sealed,
+		Problems: append([]Problem{}, w.problems...), Teams: []TeamCheck{},
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT t.id, t.name, `+standingCols+`
+		FROM teams t LEFT JOIN team_graph_state s ON s.team_id = t.id
+		WHERE t.event_id = $1 ORDER BY t.id`, eventID)
 	if err != nil {
 		return rep, err
 	}
-	type team struct {
-		id   int64
-		name string
-	}
-	var all []team
-	for trows.Next() {
-		var t team
-		if err := trows.Scan(&t.id, &t.name); err != nil {
-			trows.Close()
-			return rep, err
-		}
-		all = append(all, t)
-	}
-	trows.Close()
-	for _, t := range all {
-		cur, err := StandingOf(ctx, q, t.id)
+	defer rows.Close()
+	for rows.Next() {
+		var c TeamCheck
+		cur, err := scanStanding(rows, &c.TeamID, &c.Name)
 		if err != nil {
-			return rep, err
+			return rep, fmt.Errorf("results: event %d: %w", eventID, err)
 		}
-		c := TeamCheck{TeamID: t.id, Name: t.name, Current: cur}
-		if l := teams[t.id]; l != nil {
-			c.Receipt, c.Recorded = l.receipt, l.standing
+		c.Current = cur
+		if l, ok := w.teams[c.TeamID]; ok {
+			c.Receipt = l.receipt
+			if l.standing != nil {
+				st := *l.standing // a copy: the walk is shared
+				c.Recorded = &st
+			}
 		}
 		blank := Standing{Withdrawn: cur.Withdrawn}
 		switch {
@@ -325,9 +440,12 @@ func Verify(ctx context.Context, q interface {
 			c.Matches = cur == blank
 		}
 		if !c.Matches {
-			rep.Problems = append(rep.Problems, Problem{TeamID: t.id, Problem: "its result now differs from the one recorded"})
+			rep.Problems = append(rep.Problems, Problem{TeamID: c.TeamID, Problem: "its result now differs from the one recorded"})
 		}
 		rep.Teams = append(rep.Teams, c)
+	}
+	if err := rows.Err(); err != nil {
+		return rep, err
 	}
 	rep.OK = len(rep.Problems) == 0
 	return rep, nil
@@ -345,10 +463,7 @@ type Receipt struct {
 }
 
 // ReceiptOf returns a team's receipt; sql.ErrNoRows before it finished.
-func ReceiptOf(ctx context.Context, q interface {
-	Querier
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, teamID int64) (Receipt, error) {
+func ReceiptOf(ctx context.Context, q verifyQuerier, teamID int64) (Receipt, error) {
 	var (
 		r       Receipt
 		eventID int64
@@ -362,7 +477,9 @@ func ReceiptOf(ctx context.Context, q interface {
 		return r, err
 	}
 	r.FinishedAt = at.UTC().Format(time.RFC3339)
-	rep, err := Verify(ctx, q, eventID)
+	// Shown on public, unauthenticated pages, again and again: the chain
+	// walk is reused while the chain is unchanged (verifyCached).
+	rep, err := verifyCached(ctx, q, eventID)
 	if err != nil {
 		return r, err
 	}
@@ -393,10 +510,7 @@ type Held struct {
 // holds it — mistyped, its event deleted, or the record rewritten
 // since. It holds when the team's receipt is still this one and still
 // matches.
-func Check(ctx context.Context, q interface {
-	Querier
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}, code string) (Held, error) {
+func Check(ctx context.Context, q verifyQuerier, code string) (Held, error) {
 	var (
 		h      Held
 		teamID int64

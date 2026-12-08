@@ -42,7 +42,7 @@ func (e *Engine) decorate(ctx context.Context, q Querier, g *graph.Graph, eventI
 // standingsOf is the team's place by the event's ranking (Ahead): its
 // rank, and the nearest teams above and below it.
 func standingsOf(ctx context.Context, q Querier, g *graph.Graph, eventID, teamID int64) (*session.Standings, error) {
-	all, err := ranking(ctx, q, g, eventID)
+	all, err := ranking(ctx, q, g, eventID, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -58,6 +58,8 @@ type Handlers struct {
 	Marketplace func() bool
 	// tracks caches each event's tracks for tracksTTL; see buildTracks.
 	tracks tracksCache
+	// live shares the board's snapshot between its viewers; see liveFrame.
+	live liveCache
 }
 
 type memberDTO struct {
@@ -155,14 +157,17 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 		held                    bool
 		roundStart, roundEnd    sql.NullTime
 		pausedFrom, roundPaused sql.NullInt64
+		pausedSeconds           int
+		pausedAt                sql.NullString
 	)
 	if err := h.DB.QueryRowContext(ctx, `
 		SELECT CASE WHEN e.party THEN COALESCE(e.current_round, 0) ELSE 0 END,
 		       e.party AND e.party_hold_results AND r.round IS NOT NULL AND r.finished_at IS NULL,
-		       r.started_at, r.finished_at, r.paused_from, r.paused_seconds
+		       r.started_at, r.finished_at, r.paused_from, r.paused_seconds,
+		       e.paused_seconds, e.paused_at
 		FROM events e LEFT JOIN event_rounds r ON e.party AND r.event_id = e.id AND r.round = e.current_round
 		WHERE e.id = $1
-	`, id).Scan(&round, &held, &roundStart, &roundEnd, &pausedFrom, &roundPaused); err != nil {
+	`, id).Scan(&round, &held, &roundStart, &roundEnd, &pausedFrom, &roundPaused, &pausedSeconds, &pausedAt); err != nil {
 		return LiveDTO{}, id, http.StatusInternalServerError, "event lookup failed"
 	}
 	if round > 0 && roundStart.Valid {
@@ -200,7 +205,8 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 		teams = append(teams, t)
 	}
 	// Every team's members in one query: this runs for each viewer on
-	// every push. A player who erased their data is left out.
+	// every push. A player who erased their data is left out. A party
+	// keeps only the shown game's, like the teams above.
 	teamIdx := make(map[int64]int, len(teams))
 	for i := range teams {
 		teams[i].Members = []memberDTO{}
@@ -208,8 +214,9 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 	}
 	mrows, err := h.DB.QueryContext(ctx, `
 		SELECT ps.team_id, ps.name FROM player_slots ps JOIN teams t ON t.id = ps.team_id
-		WHERE t.event_id = $1 AND ps.name <> '(forgotten)' ORDER BY ps.team_id, LOWER(ps.name)
-	`, id)
+		WHERE t.event_id = $1 AND ($2 = 0 OR t.round = $2) AND ps.name <> '(forgotten)'
+		ORDER BY ps.team_id, LOWER(ps.name)
+	`, id, round)
 	if err != nil {
 		return LiveDTO{}, id, http.StatusInternalServerError, "members failed"
 	}
@@ -227,7 +234,7 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 		}
 	}
 	mrows.Close()
-	if err := h.rankGraph(ctx, id, state, teams); err != nil {
+	if err := h.rankGraph(ctx, id, round, state, teams); err != nil {
 		return LiveDTO{}, id, http.StatusInternalServerError, "ranking failed"
 	}
 	// Withdrawn teams follow everyone still playing, keeping their
@@ -251,14 +258,6 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 			continue
 		}
 		teams[i].Rank = i + 1
-	}
-	var (
-		pausedSeconds int
-		pausedAt      sql.NullString
-	)
-	if err := h.DB.QueryRowContext(ctx,
-		`SELECT paused_seconds, paused_at FROM events WHERE id = $1`, id).Scan(&pausedSeconds, &pausedAt); err != nil {
-		return LiveDTO{}, id, http.StatusInternalServerError, "event lookup failed"
 	}
 	// A game's clock counts its own pauses: a finished one's as it
 	// ended, an open one's since it opened. A game opened before they
@@ -372,9 +371,18 @@ func (h *Handlers) Tracks(w http.ResponseWriter, r *http.Request) {
 
 // rankGraph orders a graph event's teams by the shared ranking and gives
 // each its points. Teams not yet started, or withdrawn, follow the
-// ranked ones in the order they had.
-func (h *Handlers) rankGraph(ctx context.Context, eventID int64, state string, teams []teamDTO) error {
-	ranked, err := h.engine().EventRanking(ctx, eventID)
+// ranked ones in the order they had. A party (round > 0) ranks only the
+// shown game's teams, in SQL rather than by dropping the rest here.
+func (h *Handlers) rankGraph(ctx context.Context, eventID int64, round int, state string, teams []teamDTO) error {
+	var (
+		ranked []play.Ranked
+		err    error
+	)
+	if round > 0 {
+		ranked, err = h.engine().GameRanking(ctx, eventID, sql.NullInt64{Int64: int64(round), Valid: true})
+	} else {
+		ranked, err = h.engine().EventRanking(ctx, eventID)
+	}
 	if err != nil {
 		return err
 	}
