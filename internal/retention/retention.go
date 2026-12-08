@@ -142,7 +142,7 @@ func pruneProcessedWebhookEvents(ctx context.Context, db *sql.DB) {
 		DELETE FROM processed_webhook_events
 		WHERE ctid IN (
 		  SELECT ctid FROM processed_webhook_events
-		  WHERE received_at::timestamp AT TIME ZONE 'UTC' < now() - make_interval(days => 60)
+		  WHERE received_at < to_char((now() - make_interval(days => 60)) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
 		  LIMIT ` + strconv.Itoa(batchSize) + `
 		)
 	`
@@ -430,13 +430,14 @@ func hardDeleteUser(ctx context.Context, db *sql.DB, userID int64, username stri
 }
 
 func pruneAuthEvents(ctx context.Context, db *sql.DB, days int) {
-	// auth_events.ts is also a TEXT timestamp produced by now_text();
-	// read it as UTC so the comparison works under any session TimeZone.
+	// auth_events.ts is a TEXT UTC timestamp produced by now_text().
+	// Compare it with a bound in the same text form, so the sweep can use
+	// idx_auth_events_ts; casting the column would read every row.
 	stmt := `
 		DELETE FROM auth_events
 		WHERE id IN (
 		  SELECT id FROM auth_events
-		  WHERE ts::timestamp AT TIME ZONE 'UTC' < now() - make_interval(days => $1)
+		  WHERE ts < to_char((now() - make_interval(days => $1)) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
 		  LIMIT ` + strconv.Itoa(batchSize) + `
 		)
 	`

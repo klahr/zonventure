@@ -56,57 +56,63 @@ func (h *Handlers) ListAuthEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	query := `
-		SELECT e.id, e.ts, e.event, e.ok, e.user_id,
-		       COALESCE(e.username,''), COALESCE(e.ip,''),
-		       COALESCE(e.user_agent,''), COALESCE(e.reason,'')
-		FROM auth_events e
-	`
+	const cols = `e.id, e.ts, e.event, e.ok, e.user_id,
+		       COALESCE(e.username,'') AS username, COALESCE(e.ip,'') AS ip,
+		       COALESCE(e.user_agent,'') AS user_agent, COALESCE(e.reason,'') AS reason`
 	args := []any{}
-	idx := 1
-	where := ""
-	add := func(clause string, vals ...any) {
-		if where == "" {
-			where = " WHERE "
-		} else {
-			where += " AND "
-		}
-		where += clause
-		args = append(args, vals...)
+	param := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
 	}
-	if me.Role == auth.RoleOrgAdmin && me.OrgID != nil {
-		// Org-scoped view: caller sees only events for users who
-		// have a membership in the caller's currently-active org, and
-		// events about the org itself (org_id).
-		n := strconv.Itoa(idx)
-		add("(e.org_id = $"+n+" OR (e.user_id IS NOT NULL AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.user_id = e.user_id AND m.org_id = $"+n+")))", *me.OrgID)
-		idx++
-	}
+	// Filters every row must pass. Bind through $-placeholders so
+	// anything in the query string lands as a SQL value, never as SQL.
+	var filters []string
 	if beforeID > 0 {
-		add("e.id < $"+strconv.Itoa(idx), beforeID)
-		idx++
+		filters = append(filters, "e.id < "+param(beforeID))
 	}
-	// Optional filters. Bind through $-placeholders so anything in the
-	// query string lands as a SQL value, never as SQL.
 	if ev := strings.TrimSpace(r.URL.Query().Get("event")); ev != "" {
-		add("e.event = $"+strconv.Itoa(idx), ev)
-		idx++
+		filters = append(filters, "e.event = "+param(ev))
 	}
 	if okq := r.URL.Query().Get("ok"); okq == "1" || okq == "true" {
-		add("e.ok = 1")
+		filters = append(filters, "e.ok = 1")
 	} else if okq == "0" || okq == "false" {
-		add("e.ok = 0")
+		filters = append(filters, "e.ok = 0")
 	}
 	if u := strings.TrimSpace(r.URL.Query().Get("username")); u != "" {
-		add("e.username ILIKE $"+strconv.Itoa(idx), "%"+u+"%")
-		idx++
+		filters = append(filters, "e.username ILIKE "+param("%"+u+"%"))
 	}
 	if ip := strings.TrimSpace(r.URL.Query().Get("ip")); ip != "" {
-		add("e.ip ILIKE $"+strconv.Itoa(idx), "%"+ip+"%")
-		idx++
+		filters = append(filters, "e.ip ILIKE "+param("%"+ip+"%"))
 	}
-	query += where + " ORDER BY e.id DESC LIMIT $" + strconv.Itoa(idx)
-	args = append(args, limit)
+	where := func(extra ...string) string {
+		all := append(extra, filters...)
+		if len(all) == 0 {
+			return ""
+		}
+		return " WHERE " + strings.Join(all, " AND ")
+	}
+	lim := param(limit)
+
+	var query string
+	if me.Role == auth.RoleOrgAdmin && me.OrgID != nil {
+		// Org-scoped view: caller sees only events for users who have a
+		// membership in the caller's currently-active org, and events
+		// about the org itself (org_id). Each half is its own newest-
+		// first, limited read on an index (idx_auth_events_org,
+		// idx_auth_events_user): an OR of the two would walk the whole
+		// platform-wide table backwards testing every row.
+		org := param(*me.OrgID)
+		query = `
+		SELECT * FROM (
+		  (SELECT ` + cols + ` FROM auth_events e` + where("e.org_id = "+org) + ` ORDER BY e.id DESC LIMIT ` + lim + `)
+		  UNION
+		  (SELECT ` + cols + ` FROM auth_events e` +
+			where("e.user_id IN (SELECT m.user_id FROM org_memberships m WHERE m.org_id = "+org+")") +
+			` ORDER BY e.id DESC LIMIT ` + lim + `)
+		) e ORDER BY e.id DESC LIMIT ` + lim
+	} else {
+		query = `SELECT ` + cols + ` FROM auth_events e` + where() + ` ORDER BY e.id DESC LIMIT ` + lim
+	}
 
 	rows, err := h.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {

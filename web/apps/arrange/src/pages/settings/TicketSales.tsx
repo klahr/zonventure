@@ -32,6 +32,12 @@ interface Sale {
 
 type Filter = "all" | "paid" | "refunded" | "abandoned";
 
+/** One page of the list, newest first; next_before_id reads the next. */
+interface SalesPage {
+  sales: Sale[] | null;
+  next_before_id?: number;
+}
+
 /**
  * What buyers paid for: self-guided tickets, party bookings, hosted
  * passes and more teams for one. An org sees its own; the platform
@@ -45,15 +51,32 @@ export function TicketSalesCard({ orgId }: { orgId?: number | undefined } = {}) 
   const isAdmin = state.status === "authenticated" && readsAsAdmin(state.user);
   const locale = t.current();
   const url = orgId ? `/api/admin/ticket-purchases?org_id=${orgId}` : "/api/admin/ticket-purchases";
-  const load = useLoad((signal) => get<{ sales: Sale[] | null }>(url, { signal }), [url]);
+  const pageUrl = (before: number) => `${url}${url.includes("?") ? "&" : "?"}before_id=${before}`;
+  const load = useLoad((signal) => get<SalesPage>(url, { signal }), [url]);
   const [filter, setFilter] = useState<Filter>("all");
   const [busy, setBusy] = useState<number | null>(null);
+  // Older pages read with Load more; a reload of the first starts over.
+  const [older, setOlder] = useState<{ sales: Sale[]; next?: number | undefined }>({ sales: [] });
+  const [loadingMore, setLoadingMore] = useState(false);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { setOlder({ sales: [], next: load.data?.next_before_id }); }, [load.data]);
 
   if (load.error && !load.data) return <ErrorBox message={load.error} retry={load.reload} retryLabel={t.t("Retry")} />;
   if (!load.data) return <Loading label={t.t("Loading…")} />;
-  const sales = load.data.sales ?? [];
+  const sales = [...(load.data.sales ?? []), ...older.sales];
+  const loadMore = async (before: number) => {
+    setLoadingMore(true);
+    try {
+      const r = await get<SalesPage>(pageUrl(before));
+      if (!alive.current) return;
+      setOlder((o) => ({ sales: [...o.sales, ...(r.sales ?? [])], next: r.next_before_id }));
+    } catch (e) {
+      toast.err(e);
+    } finally {
+      if (alive.current) setLoadingMore(false);
+    }
+  };
   const shown = sales.filter((s) => (filter === "abandoned" ? !!s.abandoned : !s.abandoned && (filter === "all" || s.state === filter)));
   const money = (s: Sale) => fmtMoney(s.amount_cents, s.currency, locale);
 
@@ -118,7 +141,8 @@ export function TicketSalesCard({ orgId }: { orgId?: number | undefined } = {}) 
         return;
       }
       try {
-        const r = await get<{ sales: Sale[] | null }>(url);
+        // Read from the sale itself down, so it is found on any page.
+        const r = await get<SalesPage>(pageUrl(s.id + 1));
         if (r.sales?.find((x) => x.id === s.id)?.state === "refunded") {
           toast.ok(t.t("Refund confirmed."));
           setBusy(null);
@@ -213,6 +237,11 @@ export function TicketSalesCard({ orgId }: { orgId?: number | undefined } = {}) 
               : []),
           ]}
         />
+      )}
+      {older.next !== undefined && (
+        <div style={{ padding: "var(--dz-space-2) var(--dz-space-4) var(--dz-space-4)" }}>
+          <Button disabled={loadingMore} onClick={() => void loadMore(older.next!)}>{t.t("Load more")}</Button>
+        </div>
       )}
     </Card>
   );

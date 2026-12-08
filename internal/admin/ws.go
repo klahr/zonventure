@@ -629,9 +629,17 @@ func (h *Handlers) buildEventDetail(ctx context.Context, eventID int64) (eventDe
 		}
 	}
 	mrows.Close()
+	// Each team's newest row, read off idx_event_activity_team_ts, rather
+	// than aggregating every activity row the event has.
 	arows, err := h.DB.QueryContext(ctx, `
-		SELECT team_id, MAX(created_at) FROM event_activity
-		WHERE event_id = $1 AND team_id IS NOT NULL GROUP BY team_id
+		SELECT t.id, a.created_at
+		FROM teams t
+		CROSS JOIN LATERAL (
+		  SELECT created_at FROM event_activity
+		  WHERE team_id = t.id AND event_id = $1
+		  ORDER BY created_at DESC LIMIT 1
+		) a
+		WHERE t.event_id = $1
 	`, eventID)
 	if err != nil {
 		return eventDetailDTO{}, err

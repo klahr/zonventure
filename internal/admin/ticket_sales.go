@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -52,9 +53,29 @@ type ticketSaleDTO struct {
 // the buyer's for a hosted pass.
 const ticketSaleOrg = `COALESCE(e.org_id, o.org_id, p.seller_org_id, p.buyer_org_id)`
 
+// ticketSalesOfOrg is a WHERE clause for the rows whose ticketSaleOrg is
+// the org in param: the COALESCE alone reads every purchase on the
+// platform, so a union of the four indexed ways a sale can be an org's
+// picks the candidates first, and the COALESCE keeps only those whose
+// first-present org is it.
+func ticketSalesOfOrg(param string) string {
+	return `p.id IN (
+		  SELECT id FROM ticket_purchases WHERE event_id IN (SELECT id FROM events WHERE org_id = ` + param + `)
+		  UNION SELECT id FROM ticket_purchases WHERE party_offer_id IN (SELECT id FROM party_offers WHERE org_id = ` + param + `)
+		  UNION SELECT id FROM ticket_purchases WHERE seller_org_id = ` + param + `
+		  UNION SELECT id FROM ticket_purchases WHERE buyer_org_id = ` + param + `
+		) AND ` + ticketSaleOrg + ` = ` + param
+}
+
+// ticketSalesPage is how many sales one page of the list holds.
+const ticketSalesPage = 200
+
 // ListTicketSales returns the ticket purchases visible to the caller:
 // the platform admin sees every org's, or one org's with ?org_id=, an
 // org user their own org's.
+//
+// Newest first, a page at a time: ?before_id=<the last id seen> reads
+// the next, and next_before_id is set while there may be more.
 //
 // GET /api/admin/ticket-purchases
 func (h *Handlers) ListTicketSales(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +95,10 @@ func (h *Handlers) ListTicketSales(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN adventures a ON a.slug = COALESCE(e.adventure_slug, o.adventure_slug, NULLIF(p.adventure_slug, ''))
 		LEFT JOIN organizations org ON org.id = ` + ticketSaleOrg + `
 	`
-	var args []any
+	var (
+		args  []any
+		where []string
+	)
 	if !readsAsAdmin(me) {
 		if !isOrgScoped(me) {
 			httpx.Error(w, http.StatusForbidden, "no org context")
@@ -86,18 +110,31 @@ func (h *Handlers) ListTicketSales(w http.ResponseWriter, r *http.Request) {
 			httpx.Error(w, http.StatusForbidden, "only an organization admin can see purchases")
 			return
 		}
-		query += ` WHERE ` + ticketSaleOrg + ` = $1`
 		args = append(args, *me.OrgID)
+		where = append(where, ticketSalesOfOrg("$1"))
 	} else if v := r.URL.Query().Get("org_id"); v != "" {
 		orgID, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			httpx.Error(w, http.StatusBadRequest, "bad org_id")
 			return
 		}
-		query += ` WHERE ` + ticketSaleOrg + ` = $1`
 		args = append(args, orgID)
+		where = append(where, ticketSalesOfOrg("$1"))
 	}
-	query += ` ORDER BY p.created_at DESC, p.id DESC`
+	if v := r.URL.Query().Get("before_id"); v != "" {
+		before, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || before <= 0 {
+			httpx.Error(w, http.StatusBadRequest, "bad before_id")
+			return
+		}
+		args = append(args, before)
+		where = append(where, "p.id < $"+strconv.Itoa(len(args)))
+	}
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, ` AND `)
+	}
+	// Ids follow creation, so the id is the page's key.
+	query += ` ORDER BY p.id DESC LIMIT ` + strconv.Itoa(ticketSalesPage)
 	rows, err := h.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "list failed", err)
@@ -124,7 +161,11 @@ func (h *Handlers) ListTicketSales(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "list failed", err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"sales": out})
+	resp := map[string]any{"sales": out}
+	if len(out) == ticketSalesPage {
+		resp["next_before_id"] = out[len(out)-1].ID
+	}
+	httpx.JSON(w, http.StatusOK, resp)
 }
 
 // RefundTicketSale refunds a ticket purchase in full. As RefundPurchase,
