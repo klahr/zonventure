@@ -129,10 +129,10 @@ func registerAdventureAssetRoutes(r chi.Router, env *routesEnv) {
 	// Adventure media: one route for images and audio, gated in the
 	// handler by what the team's graph has shown it.
 	r.Get("/media/{mediaID}", adminH.ServeMedia)
-	// Team avatars are intentionally open — they surface on the public
-	// live board and on player views without a staff session. The team
-	// id is opaque enough to be acceptable public read-only data.
-	r.Get("/adventure-assets/team-avatar/{teamID}", adminH.ServeTeamAvatar)
+	// Team avatars need no session — they surface on the public live
+	// board and on player views — but the address carries the team's
+	// unguessable avatar_key, so the sequential id can't be walked.
+	r.Get("/adventure-assets/team-avatar/{teamID}/{key}", adminH.ServeTeamAvatar)
 	// Adventure cover pictures — same public-read rationale: the slug is
 	// already in the URL, no extra sensitive metadata is leaked.
 	r.Get("/adventure-assets/avatar/{slug}", adminH.ServeAdventureAvatar)

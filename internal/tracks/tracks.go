@@ -231,7 +231,7 @@ func Query(ctx context.Context, e *play.Engine, eventID int64) ([]Track, error) 
 	type teamLines struct {
 		id     int64
 		name   string
-		avatar bool
+		avatar string
 		lines  []*line
 		byTag  map[string]*line
 	}
@@ -243,15 +243,15 @@ func Query(ctx context.Context, e *play.Engine, eventID int64) ([]Track, error) 
 		var (
 			id        int64
 			name, lin string
-			hasAvatar int
+			avatarKey string
 			b         bucket
 		)
-		if err := rows.Scan(&id, &name, &hasAvatar, &lin, &b.Lat, &b.Lng, &b.ServerTS, &b.id, &b.weight, &width); err != nil {
+		if err := rows.Scan(&id, &name, &avatarKey, &lin, &b.Lat, &b.Lng, &b.ServerTS, &b.id, &b.weight, &width); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if len(all) == 0 || all[len(all)-1].id != id {
-			all = append(all, &teamLines{id: id, name: name, avatar: hasAvatar != 0, byTag: map[string]*line{}})
+			all = append(all, &teamLines{id: id, name: name, avatar: avatarKey, byTag: map[string]*line{}})
 		}
 		tl := all[len(all)-1]
 		// A tag not read is the team's.
@@ -298,8 +298,8 @@ func Query(ctx context.Context, e *play.Engine, eventID int64) ([]Track, error) 
 		}
 		for _, pc := range cut(tl.lines, t, known, time.Duration(width)*time.Second) {
 			tr := Track{TeamID: tl.id, TeamName: tl.name, Points: make([]Point, len(pc.pts)), Past: pc.past}
-			if tl.avatar {
-				tr.AvatarURL = play.TeamAvatarURL(tl.id)
+			if tl.avatar != "" {
+				tr.AvatarURL = play.TeamAvatarURL(tl.id, tl.avatar)
 			}
 			for i, b := range pc.pts {
 				tr.Points[i] = b.Point
@@ -335,7 +335,7 @@ const trailsSQL = `
 		  FROM pts
 		  GROUP BY team_id, lin, k
 		)
-		SELECT b.team_id, t.name, (t.avatar_mime_type IS NOT NULL)::int AS has_avatar, b.lin, b.lat, b.lng,
+		SELECT b.team_id, t.name, CASE WHEN t.avatar_mime_type IS NOT NULL THEN t.avatar_key ELSE '' END, b.lin, b.lat, b.lng,
 		       to_char(to_timestamp(b.k * s.w) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS server_ts,
 		       b.id, b.wt, s.w
 		FROM buckets b JOIN teams t ON t.id = b.team_id CROSS JOIN span s

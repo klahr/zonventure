@@ -99,9 +99,26 @@ func phoneOf(ctx context.Context) (int64, bool) {
 }
 
 // TeamAvatarURL is where a team's picture is served
-// (server routes_assets), for every page and map that shows it.
-func TeamAvatarURL(teamID int64) string {
-	return fmt.Sprintf("/adventure-assets/team-avatar/%d", teamID)
+// (server routes_assets), for every page and map that shows it. key is
+// the team's avatar_key: the id alone is a counter anyone could walk.
+func TeamAvatarURL(teamID int64, key string) string {
+	return fmt.Sprintf("/adventure-assets/team-avatar/%d/%s", teamID, key)
+}
+
+// TeamAvatarSQL selects a team's avatar_key when it has a picture and
+// "" when not, for TeamAvatarURL. alias is the query's name for teams.
+func TeamAvatarSQL(alias string) string {
+	return "CASE WHEN " + alias + ".avatar_mime_type IS NOT NULL THEN " + alias + ".avatar_key ELSE '' END"
+}
+
+// TeamAvatarURLOf reads the team's key for TeamAvatarURL, "" when the
+// team is gone.
+func TeamAvatarURLOf(ctx context.Context, q Querier, teamID int64) string {
+	var key string
+	if err := q.QueryRowContext(ctx, `SELECT avatar_key FROM teams WHERE id = $1`, teamID).Scan(&key); err != nil {
+		return ""
+	}
+	return TeamAvatarURL(teamID, key)
 }
 
 // Querier is the subset of *sql.DB and *sql.Tx this package needs.

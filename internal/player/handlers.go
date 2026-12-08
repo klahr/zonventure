@@ -305,8 +305,8 @@ type teamContext struct {
 	EventID       int64
 	OrgID         int64
 	OrgName       string
-	OrgHasLogo    bool // true when the owning org has uploaded a brand logo
-	HasAvatar     bool // true when the team has a picture
+	OrgHasLogo    bool   // true when the owning org has uploaded a brand logo
+	AvatarKey     string // the team picture's avatar_key, "" without one
 	AdventureSlug string
 	RunState      string
 	ScheduledAt   sql.NullString
@@ -409,14 +409,14 @@ func maybePromoteScheduled(ctx context.Context, db *sql.DB, hub *ws.Hub, eventID
 
 func loadTeam(ctx context.Context, db *sql.DB, slot auth.Slot) (teamContext, error) {
 	var tc teamContext
-	var hasLogo, hasAvatar int
+	var hasLogo int
 	err := db.QueryRowContext(ctx, `
 		SELECT t.id, t.name, t.token, ar.id, ar.org_id, ar.adventure_slug, ar.state,
 		       ar.scheduled_at, ar.started_at,
 		       t.completed_at,
 		       o.name,
 		       (o.logo_content IS NOT NULL AND length(o.logo_content) > 0)::int,
-		       (t.avatar_mime_type IS NOT NULL)::int
+		       `+play.TeamAvatarSQL("t")+`
 		FROM teams t
 		JOIN events ar ON ar.id = t.event_id
 		JOIN organizations o ON o.id = ar.org_id
@@ -425,9 +425,8 @@ func loadTeam(ctx context.Context, db *sql.DB, slot auth.Slot) (teamContext, err
 		&tc.EventID, &tc.OrgID, &tc.AdventureSlug,
 		&tc.RunState, &tc.ScheduledAt, &tc.StartedAt,
 		&tc.CompletedAt,
-		&tc.OrgName, &hasLogo, &hasAvatar)
+		&tc.OrgName, &hasLogo, &tc.AvatarKey)
 	tc.OrgHasLogo = hasLogo != 0
-	tc.HasAvatar = hasAvatar != 0
 	return tc, err
 }
 

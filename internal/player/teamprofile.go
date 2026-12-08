@@ -38,10 +38,10 @@ func (h *Handlers) refuseOnceBegun(w http.ResponseWriter, r *http.Request, teamI
 
 // teamAvatarURL is where the team's picture is served, or "" without one.
 func teamAvatarURL(tc teamContext) string {
-	if !tc.HasAvatar {
+	if tc.AvatarKey == "" {
 		return ""
 	}
-	return play.TeamAvatarURL(tc.TeamID)
+	return play.TeamAvatarURL(tc.TeamID, tc.AvatarKey)
 }
 
 // SetMyTeamAvatar stores a picture for the calling player's team: a
@@ -61,7 +61,7 @@ func (h *Handlers) SetMyTeamAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Hub.Publish(ws.EventTopic(slot.EventID), "changed", nil)
-	httpx.JSON(w, http.StatusOK, map[string]string{"url": play.TeamAvatarURL(slot.TeamID)})
+	httpx.JSON(w, http.StatusOK, map[string]string{"url": play.TeamAvatarURLOf(r.Context(), h.DB, slot.TeamID)})
 }
 
 // DeleteMyTeamAvatar removes the calling player's team picture.

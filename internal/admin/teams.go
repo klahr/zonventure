@@ -3,6 +3,7 @@ package admin
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -714,7 +715,7 @@ func (h *Handlers) SetTeamAvatar(w http.ResponseWriter, r *http.Request) {
 		h.Hub.Publish(ws.EventTopic(eventID), "changed", nil)
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"url":  play.TeamAvatarURL(teamID),
+		"url":  play.TeamAvatarURLOf(r.Context(), h.DB, teamID),
 		"mime": mime,
 		"size": int64(len(data)),
 	})
@@ -738,15 +739,25 @@ func (h *Handlers) DeleteTeamAvatar(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusNoContent, nil)
 }
 
-// ServeTeamAvatar writes the stored blob to the response. No auth: the
-// picture is meant to surface in the public live board and the player
-// view, neither of which hold a staff session. The team id is opaque
-// enough that this is an acceptable read-only leak — nothing sensitive
-// lives here.
+// ServeTeamAvatar writes the stored blob to the response. No session:
+// the picture surfaces on the public live board and the player view,
+// neither of which hold a staff session. The address carries the team's
+// unguessable avatar_key (play.TeamAvatarURL), so only those handed the
+// address by one of those views can fetch it; a wrong key is a 404.
 func (h *Handlers) ServeTeamAvatar(w http.ResponseWriter, r *http.Request) {
 	teamID, err := strconv.ParseInt(chi.URLParam(r, "teamID"), 10, 64)
 	if err != nil || teamID <= 0 {
 		httpx.Error(w, http.StatusBadRequest, "bad team id")
+		return
+	}
+	var key string
+	err = h.DB.QueryRowContext(r.Context(), `SELECT avatar_key FROM teams WHERE id = $1`, teamID).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && subtle.ConstantTimeCompare([]byte(key), []byte(chi.URLParam(r, "key"))) != 1) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		httpx.Error(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	content, mime, err := h.Storage.GetTeamAvatar(r.Context(), teamID)

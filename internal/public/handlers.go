@@ -173,7 +173,7 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 	}
 	rows, err := h.DB.QueryContext(ctx, `
 		SELECT t.id, t.name, COALESCE(t.completed_at, ''),
-		       (t.avatar_mime_type IS NOT NULL)::int AS has_avatar,
+		       `+play.TeamAvatarSQL("t")+`,
 		       (t.withdrawn_at IS NOT NULL)::int AS withdrawn,
 		       EXISTS (SELECT 1 FROM player_slots ps WHERE ps.team_id = t.id AND ps.last_login_at IS NOT NULL) AS joined
 		FROM teams t
@@ -187,14 +187,14 @@ func (h *Handlers) buildLive(ctx context.Context, token string) (LiveDTO, int64,
 	for rows.Next() {
 		var (
 			t         teamDTO
-			hasAvatar int
+			avatarKey string
 			withdrawn int
 		)
-		if err := rows.Scan(&t.ID, &t.Name, &t.CompletedAt, &hasAvatar, &withdrawn, &t.Joined); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.CompletedAt, &avatarKey, &withdrawn, &t.Joined); err != nil {
 			return LiveDTO{}, id, http.StatusInternalServerError, "scan failed"
 		}
-		if hasAvatar != 0 {
-			t.AvatarURL = play.TeamAvatarURL(t.ID)
+		if avatarKey != "" {
+			t.AvatarURL = play.TeamAvatarURL(t.ID, avatarKey)
 		}
 		t.Withdrawn = withdrawn != 0
 		teams = append(teams, t)

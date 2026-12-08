@@ -584,7 +584,7 @@ func (h *Handlers) buildEventDetail(ctx context.Context, eventID int64) (eventDe
 		       COALESCE(t.completed_at, ''),
 		       COALESCE(t.withdrawn_at, ''),
 		       t.token, COALESCE(t.recap_token, ''),
-		       (t.avatar_mime_type IS NOT NULL)::int AS has_avatar
+		       `+play.TeamAvatarSQL("t")+`
 		FROM teams t WHERE t.event_id = $1 ORDER BY `+teamNameOrder+`
 	`, eventID)
 	if err != nil {
@@ -593,12 +593,12 @@ func (h *Handlers) buildEventDetail(ctx context.Context, eventID int64) (eventDe
 	defer rows.Close()
 	for rows.Next() {
 		t := eventDetailTeamDTO{Members: []eventDetailMemberDTO{}}
-		var hasAvatar int
-		if err := rows.Scan(&t.ID, &t.Name, &t.Email, &t.Lang, &t.CompletedAt, &t.WithdrawnAt, &t.Token, &t.RecapToken, &hasAvatar); err != nil {
+		var avatarKey string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Email, &t.Lang, &t.CompletedAt, &t.WithdrawnAt, &t.Token, &t.RecapToken, &avatarKey); err != nil {
 			return eventDetailDTO{}, err
 		}
-		if hasAvatar != 0 {
-			t.AvatarURL = play.TeamAvatarURL(t.ID)
+		if avatarKey != "" {
+			t.AvatarURL = play.TeamAvatarURL(t.ID, avatarKey)
 		}
 		teams = append(teams, t)
 	}

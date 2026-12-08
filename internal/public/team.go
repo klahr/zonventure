@@ -107,7 +107,7 @@ func (h *Handlers) TeamShare(w http.ResponseWriter, r *http.Request) {
 	var (
 		teamID    int64
 		eventID   int64
-		hasAvatar int
+		avatarKey string
 	)
 	var (
 		schedAt sql.NullString
@@ -123,14 +123,14 @@ func (h *Handlers) TeamShare(w http.ResponseWriter, r *http.Request) {
 	view.Lang = emailtpl.LangFromRequest(r)
 	err := h.DB.QueryRowContext(r.Context(), `
 		SELECT t.id, t.event_id, t.name, COALESCE(NULLIF(g.graph->'translations'->COALESCE(NULLIF(t.lang, ''), $2)->>'meta:title', ''), a.title),
-		       (t.avatar_mime_type IS NOT NULL)::int AS has_avatar,
+		       `+play.TeamAvatarSQL("t")+`,
 		       ar.state, ar.scheduled_at, ar.started_at, ar.public_for_sale, t.lang
 		FROM teams t
 		JOIN events ar ON ar.id = t.event_id
 		LEFT JOIN adventures a ON a.slug = ar.adventure_slug
 		LEFT JOIN adventure_graphs g ON g.id = ar.graph_id
 		WHERE t.token = $1
-	`, token, view.Lang).Scan(&teamID, &eventID, &view.TeamName, &title, &hasAvatar,
+	`, token, view.Lang).Scan(&teamID, &eventID, &view.TeamName, &title, &avatarKey,
 		&view.State, &schedAt, &startAt, &forSale, &teamLang)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "team not found — ask your arranger for a fresh link", http.StatusNotFound)
@@ -148,8 +148,8 @@ func (h *Handlers) TeamShare(w http.ResponseWriter, r *http.Request) {
 	// scheduled group start — i.e. the player can just begin. Everything
 	// else (a scheduled, arranger-run event) is hosted.
 	view.SelfGuided = forSale || (view.State == "running" && strings.TrimSpace(schedAt.String) == "")
-	if hasAvatar != 0 {
-		view.AvatarURL = play.TeamAvatarURL(teamID)
+	if avatarKey != "" {
+		view.AvatarURL = play.TeamAvatarURL(teamID, avatarKey)
 	}
 
 	rows, err := h.DB.QueryContext(r.Context(), `
@@ -315,7 +315,7 @@ func (h *Handlers) SetTeamAvatarByToken(w http.ResponseWriter, r *http.Request) 
 	// picture changed so they re-fetch and re-render.
 	h.Hub.Publish(ws.EventTopic(eventID), "changed", nil)
 	httpx.JSON(w, http.StatusOK, map[string]any{
-		"url":  play.TeamAvatarURL(teamID),
+		"url":  play.TeamAvatarURLOf(r.Context(), h.DB, teamID),
 		"mime": mime,
 		"size": int64(len(data)),
 	})
