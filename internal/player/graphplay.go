@@ -518,9 +518,10 @@ func (h *Handlers) PostPlayAction(w http.ResponseWriter, r *http.Request) {
 		writeCached(w, cached)
 		return
 	}
-	// A cheat checks a password, and a station a card's code, so they
-	// share the answers' budget: that is what stops guessing them.
-	if action == "answer" || action == "task" || action == "cheat" || action == "station" {
+	// A cheat checks a password, a station a card's code and begin the
+	// start code, so they share the answers' budget: that is what stops
+	// guessing them.
+	if action == "answer" || action == "task" || action == "cheat" || action == "station" || action == "begin" {
 		if ok, retry := h.rateLimiter().AllowAnswer(slot.ID, slot.Dev); !ok {
 			writeRateLimited(w, retry)
 			return
