@@ -84,6 +84,8 @@ type Handlers struct {
 	// need to plumb a value through. nil-safe.
 	limiter     *playLimiter
 	limiterOnce sync.Once
+	// pings tells which location pings wake the team's phones.
+	pings pingWatch
 }
 
 // rateLimiter returns the lazily-initialised playLimiter so handlers
@@ -622,7 +624,7 @@ func (h *Handlers) PostLocation(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, status, errMsg)
 		return
 	}
-	h.publishPing(slot)
+	h.publishPing(r.Context(), slot, &req)
 	httpx.JSON(w, http.StatusNoContent, nil)
 }
 
@@ -638,16 +640,34 @@ func (h *Handlers) PostLocationOff(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "saving failed", err)
 		return
 	}
-	h.publishPing(slot)
+	h.publishPing(r.Context(), slot, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// publishPing tells the team's other phones (a teammate may have brought
-// the team into a zone) and the position views. Not the whole event: with
-// every phone pinging, that made every player reload several times a second.
-func (h *Handlers) publishPing(slot auth.Slot) {
-	h.Hub.Publish(ws.TeamTopic(slot.TeamID), "changed", nil)
+// publishPing tells the position views, and the team's phones when the
+// fix may show them something new (a teammate may have brought the team
+// into a zone; see pingWatch). Not the whole event: with every phone
+// pinging, that made every player reload several times a second. A nil
+// req is location sharing turned off, which always tells the team.
+func (h *Handlers) publishPing(ctx context.Context, slot auth.Slot, req *LocationRequest) {
+	if h.pingTells(ctx, slot, req) {
+		h.Hub.Publish(ws.TeamTopic(slot.TeamID), "changed", nil)
+	}
 	h.Hub.Publish(ws.PositionsTopic(slot.EventID), "changed", nil)
+}
+
+// pingTells reports whether the slot's fix (nil: sharing turned off)
+// should make its team's phones read their view again.
+func (h *Handlers) pingTells(ctx context.Context, slot auth.Slot, req *LocationRequest) bool {
+	if req == nil {
+		h.pings.forget(slot.ID)
+		return true
+	}
+	place, walked, err := h.engine().PingPlace(ctx, slot.TeamID, req.Lat, req.Lng)
+	if err != nil || walked {
+		return true
+	}
+	return h.pings.changed(slot.ID, slot.TeamID, place, time.Now())
 }
 
 // RenameRequest is the body of POST /api/player/me/name — lets a

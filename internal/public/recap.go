@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/klahr/zonventure/internal/graph"
-	"github.com/klahr/zonventure/internal/graphstore"
 	"github.com/klahr/zonventure/internal/httpx"
 	"github.com/klahr/zonventure/internal/mdx"
 	"github.com/klahr/zonventure/internal/play"
@@ -344,25 +343,27 @@ const recapTimeLayout = "2006-01-02 15:04:05"
 // it reached, the zones they are gated on, and its quiz walk. A team
 // with no graph state never started, and keeps the event-level fields.
 func (h *Handlers) recapGraph(ctx context.Context, eventID, teamID int64, resp *recapResponse) error {
-	var graphID sql.NullInt64
+	var (
+		graphID sql.NullInt64
+		party   bool
+		noStart bool
+	)
 	if err := h.DB.QueryRowContext(ctx, `
-		SELECT e.graph_id,
-		       NOT (e.party OR COALESCE((g.graph->>'tour')::boolean, FALSE)
-		            OR (a.start_lat IS NULL AND NOT COALESCE(jsonb_typeof(g.graph->'zones') = 'array' AND jsonb_array_length(g.graph->'zones') > 0, FALSE)))
+		SELECT e.graph_id, e.party, a.start_lat IS NULL
 		FROM events e
 		LEFT JOIN adventures a ON a.org_id = e.org_id AND a.slug = e.adventure_slug
-		LEFT JOIN adventure_graphs g ON g.id = e.graph_id
-		WHERE e.id = $1`, eventID).Scan(&graphID, &resp.Race); err != nil {
+		WHERE e.id = $1`, eventID).Scan(&graphID, &party, &noStart); err != nil {
 		return err
 	}
+	// The engine's cache, read-only: one graph serves every request.
 	g := &graph.Graph{}
 	if graphID.Valid {
-		s, err := graphstore.ByID(ctx, h.DB, graphID.Int64)
-		if err != nil {
+		var err error
+		if g, err = h.engine().Graph(ctx, graphID.Int64); err != nil {
 			return err
 		}
-		g = s.Graph
 	}
+	resp.Race = !(party || g.Tour || noStart && len(g.Zones) == 0)
 	resp.PageCount = 0
 	for _, n := range g.Nodes {
 		if n.Type == graph.Puzzle {

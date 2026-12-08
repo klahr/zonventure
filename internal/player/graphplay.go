@@ -204,7 +204,7 @@ func (h *Handlers) GetPlay(w http.ResponseWriter, r *http.Request) {
 	out.Event.AdventureTitle, out.Event.IntroText, out.Event.OutroText = look.title, look.intro, look.outro
 	out.Event.Start = look.start
 	out.Event.Cheat = look.cheat
-	if out.Event.UsesLocation, err = eventUsesLocation(ctx, h.DB, tc.EventID); err != nil {
+	if out.Event.UsesLocation, err = h.eventUsesLocation(ctx, tc.EventID); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "loading adventure failed", err)
 		return
 	}
@@ -323,17 +323,21 @@ func (h *Handlers) finishOf(ctx context.Context, eventID, teamID int64) (*PlayFi
 		recap     string
 		started   time.Time
 		completed sql.NullTime
-		noRace    bool
+		party     bool
+		noStart   bool
+		graphID   sql.NullInt64
 	)
 	err := h.DB.QueryRowContext(ctx, `
 		SELECT COALESCE(t.recap_token, ''), s.started_at, s.completed_at,
-		       e.party OR COALESCE((g.graph->>'tour')::boolean, FALSE)
-		       OR (a.start_lat IS NULL AND NOT COALESCE(jsonb_typeof(g.graph->'zones') = 'array' AND jsonb_array_length(g.graph->'zones') > 0, FALSE))
+		       e.party, a.start_lat IS NULL, e.graph_id
 		FROM teams t JOIN team_graph_state s ON s.team_id = t.id
 		JOIN events e ON e.id = t.event_id
 		LEFT JOIN adventures a ON a.org_id = e.org_id AND a.slug = e.adventure_slug
-		LEFT JOIN adventure_graphs g ON g.id = e.graph_id
-		WHERE t.id = $1`, teamID).Scan(&recap, &started, &completed, &noRace)
+		WHERE t.id = $1`, teamID).Scan(&recap, &started, &completed, &party, &noStart, &graphID)
+	if err != nil {
+		return nil, err
+	}
+	noRace, err := h.noRace(ctx, party, noStart, graphID)
 	if err != nil {
 		return nil, err
 	}
@@ -350,6 +354,26 @@ func (h *Handlers) finishOf(ctx context.Context, eventID, teamID int64) (*PlayFi
 		return nil, err
 	}
 	return &f, nil
+}
+
+// noRace is whether an event is no race: a party, a walk, or an
+// adventure played at home (no start, no zones). It reads the graph from
+// the engine's cache rather than the stored JSON.
+func (h *Handlers) noRace(ctx context.Context, party, noStart bool, graphID sql.NullInt64) (bool, error) {
+	if party {
+		return true, nil
+	}
+	if !graphID.Valid {
+		return noStart, nil
+	}
+	g, err := h.engine().Graph(ctx, graphID.Int64)
+	if errors.Is(err, play.ErrNoGraph) {
+		return noStart, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return g.Tour || noStart && len(g.Zones) == 0, nil
 }
 
 // gameRank is the team's place among the ranked teams of its own game,
@@ -434,21 +458,31 @@ func adventureLook(ctx context.Context, db *sql.DB, slug string) (look, error) {
 // eventUsesLocation reports whether the event's adventure has zones the
 // teams walk to: the graph it plays, or before the start the one it
 // will. A party's zones played as cards are not places to reach.
-func eventUsesLocation(ctx context.Context, db *sql.DB, eventID int64) (bool, error) {
-	var uses bool
-	err := db.QueryRowContext(ctx, `
-		SELECT COALESCE(jsonb_typeof(g.graph -> 'zones') = 'array' AND jsonb_array_length(g.graph -> 'zones') > 0
-		                AND NOT COALESCE((g.graph ->> 'stations')::boolean, false)
-		                AND NOT (e.party AND e.party_mode = 'qr'), false)
+func (h *Handlers) eventUsesLocation(ctx context.Context, eventID int64) (bool, error) {
+	var (
+		graphID sql.NullInt64
+		qr      bool
+	)
+	err := h.DB.QueryRowContext(ctx, `
+		SELECT COALESCE(e.graph_id, e.base_graph_id, a.published_graph_id), e.party AND e.party_mode = 'qr'
 		FROM events e
 		JOIN adventures a ON a.slug = e.adventure_slug
-		JOIN adventure_graphs g ON g.id = COALESCE(e.graph_id, e.base_graph_id, a.published_graph_id)
 		WHERE e.id = $1
-	`, eventID).Scan(&uses)
-	if errors.Is(err, sql.ErrNoRows) {
+	`, eventID).Scan(&graphID, &qr)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!graphID.Valid || qr) {
 		return false, nil
 	}
-	return uses, err
+	if err != nil {
+		return false, err
+	}
+	g, err := h.engine().Graph(ctx, graphID.Int64)
+	if errors.Is(err, play.ErrNoGraph) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return len(g.Zones) > 0 && !g.Stations, nil
 }
 
 // PlayActionRequest is the body of POST /api/player/play/{action}.

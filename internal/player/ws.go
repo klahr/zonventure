@@ -68,7 +68,7 @@ func (h *Handlers) WSPlay(w http.ResponseWriter, r *http.Request) {
 			if status >= 400 {
 				continue
 			}
-			h.publishPing(slot)
+			h.publishPing(conn.Context(), slot, &req)
 		default:
 			// Unknown frame. Don't tear down the connection — a
 			// future client could send a kind we don't yet
@@ -98,7 +98,10 @@ func (h *Handlers) forPhone(ctx context.Context, slot auth.Slot, events <-chan [
 	go func() {
 		defer logx.Guard("player.ws.filter")
 		defer close(out)
-		finished := false
+		// finished is read from the database only when a scored move by
+		// another team asks and something has come for this phone since
+		// the last read (its team's move, a change): not per broadcast.
+		finished, known := false, false
 		for {
 			var raw []byte
 			var ok bool
@@ -118,13 +121,17 @@ func (h *Handlers) forPhone(ctx context.Context, slot auth.Slot, events <-chan [
 					if !p.Scored {
 						continue
 					}
-					if !finished {
-						_ = h.DB.QueryRowContext(ctx, `SELECT completed_at IS NOT NULL FROM teams WHERE id = $1`, slot.TeamID).Scan(&finished)
+					if !finished && !known {
+						known = h.DB.QueryRowContext(ctx, `SELECT completed_at IS NOT NULL FROM teams WHERE id = $1`, slot.TeamID).Scan(&finished) == nil
 					}
 					if !finished {
 						continue
 					}
+				} else {
+					known = false
 				}
+			} else {
+				known = false
 			}
 			// A wake-up already queued covers this one.
 			select {
