@@ -748,6 +748,17 @@ func importGraph(ctx context.Context, tx *sql.Tx, advID, userID int64, env *grap
 			return nil, badRequestf("graph media %q is not a PDF", m.File)
 		}
 		mime := m.MimeType
+		if m.Kind == graph.MediaAudio || m.Kind == graph.MediaVideo {
+			// Audio and video are stored verbatim, so their type comes from
+			// the bytes, as an upload's does — never from the archive's
+			// string, which could carry a second, active type
+			// ("audio/mpeg,text/html") that /media/ would serve as is.
+			sniffed := http.DetectContentType(b)
+			if !strings.HasPrefix(sniffed, string(m.Kind)+"/") {
+				return nil, badRequestf("graph media %q is not %s", m.File, m.Kind)
+			}
+			mime = sniffed
+		}
 		if m.Kind == graph.MediaImage {
 			// Re-encode imported images so an archive can't smuggle an
 			// HTML/SVG polyglot under an image MIME and have it served as
@@ -759,6 +770,8 @@ func importGraph(ctx context.Context, tx *sql.Tx, advID, userID int64, env *grap
 				b, mime = shrunk, newMIME
 			} else if !safeRasterMIME(m.MimeType) {
 				return nil, badRequestf("graph media %q: %s", m.File, serr.Error())
+			} else {
+				mime = strings.ToLower(strings.TrimSpace(m.MimeType))
 			}
 		}
 		id, err := insertGraphMedia(ctx, tx, advID, userID, m.Kind, mime, b)

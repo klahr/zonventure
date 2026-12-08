@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	mimepkg "mime"
 	"net/http"
 	"os"
 	"strconv"
@@ -182,6 +183,26 @@ func putMedia(ctx context.Context, db *sql.DB, advID, userID int64, kind graph.M
 	return v, err
 }
 
+// servedMediaType is the Content-Type /media/ sends for a stored type:
+// its bare media type when that is one a media row may have — an image
+// other than SVG, audio, video or a PDF — and application/octet-stream
+// otherwise, so a malformed or multi-valued type ("audio/mpeg,text/html")
+// can never reach a browser as an active document.
+func servedMediaType(stored string) string {
+	mt, _, err := mimepkg.ParseMediaType(stored)
+	if err != nil {
+		return "application/octet-stream"
+	}
+	switch {
+	case mt == "application/pdf",
+		strings.HasPrefix(mt, "audio/"),
+		strings.HasPrefix(mt, "video/"),
+		strings.HasPrefix(mt, "image/") && mt != "image/svg+xml":
+		return mt
+	}
+	return "application/octet-stream"
+}
+
 // ServeMedia streams one media file to a caller allowed to see it.
 func (h *Handlers) ServeMedia(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "mediaID"), 10, 64)
@@ -230,8 +251,21 @@ func (h *Handlers) ServeMedia(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	w.Header().Set("Content-Type", mime)
+	served := servedMediaType(mime)
+	w.Header().Set("Content-Type", served)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if served == "application/octet-stream" {
+		// A stored type that isn't one media may have (a row written
+		// before imports sniffed their bytes) is downloaded, never shown.
+		w.Header().Set("Content-Disposition", "attachment")
+	}
+	if served != "application/pdf" {
+		// Opened on its own, a file gets no script and no origin. Added
+		// beside the site's policy, so both apply. Not on PDFs: Chrome
+		// refuses to show a PDF in a sandboxed document, and a PDF's type
+		// is sniffed from its bytes on every path in.
+		w.Header().Add("Content-Security-Policy", "sandbox")
+	}
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	// The content's hash names this version of it: a phone that has it
 	// is told so without the file being read or sent again.
