@@ -435,6 +435,14 @@ func TOTPChallengeUserID(ctx context.Context, db *sql.DB, token string) (int64, 
 	return userID, err
 }
 
+// DeleteTOTPChallengesForUser drops every pending challenge for userID,
+// so after an account-wide TOTP lockout the attacker must redo the
+// password step (and its own limiter) before guessing again.
+func DeleteTOTPChallengesForUser(ctx context.Context, db *sql.DB, userID int64) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM auth_totp_challenges WHERE user_id = $1`, userID)
+	return err
+}
+
 // loadTOTPSecret fetches and decrypts the user's TOTP secret. Used
 // by both the enrol-confirm path (where enabled=false is the expected
 // state) and the login-verify path (where enabled=true is required —

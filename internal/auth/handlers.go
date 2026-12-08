@@ -30,8 +30,8 @@ type Handlers struct {
 	// limiter, so an attacker enumerating addresses is still slowed.
 	// Optional: nil disables.
 	ForgotLimiter *LoginLimiter
-	// TOTPLimiter throttles per-(ip, challenge-token) brute force on
-	// the /api/auth/login/totp endpoint. The 6-digit TOTP space is
+	// TOTPLimiter throttles per-(ip, user) and per-user (any ip) brute
+	// force on the /api/auth/login/totp endpoint. The 6-digit TOTP space is
 	// 10^6, trivially enumerable without a rate limit. Sibling of
 	// Limiter rather than a shared bucket so TOTP misses don't lock
 	// out password attempts and vice versa. Optional: nil disables.

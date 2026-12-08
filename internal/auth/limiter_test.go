@@ -239,3 +239,49 @@ func TestLimiter_SweepDropsExpiredEntries(t *testing.T) {
 			len(l.perPair), len(l.perIP))
 	}
 }
+
+func TestLimiter_KeyBucketSpansIPs(t *testing.T) {
+	now, clock := fakeClock(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	l := NewLoginLimiter()
+	l.now = clock
+
+	// Fewer than PairThreshold misses per ip, so the pair bucket never
+	// trips — only the account-wide one can stop this.
+	for i := 0; i < KeyThreshold-1; i++ {
+		ip := "2001:db8::" + string(rune('a'+i))
+		l.RecordFailure(ip, "uid:7")
+		if locked, _ := l.RecordKeyFailure("uid:7"); locked {
+			t.Fatalf("locked early at attempt %d", i)
+		}
+	}
+	locked, retry := l.RecordKeyFailure("uid:7")
+	if !locked || retry < KeyBaseLockout {
+		t.Fatalf("expected key lock with retry >= %s, got locked=%v retry=%s", KeyBaseLockout, locked, retry)
+	}
+	if ok, _ := l.AllowKey("uid:7"); ok {
+		t.Fatalf("AllowKey should deny while locked")
+	}
+	if ok, _ := l.Allow("2001:db8::ff", "uid:7"); !ok {
+		t.Fatalf("fresh ip pair bucket should be untouched")
+	}
+	if ok, _ := l.AllowKey("uid:8"); !ok {
+		t.Fatalf("other accounts must not be affected")
+	}
+
+	// Lockout expires, and the next one escalates.
+	*now = now.Add(retry + time.Second)
+	if ok, _ := l.AllowKey("uid:7"); !ok {
+		t.Fatalf("expected recovery after lockout")
+	}
+	for i := 0; i < KeyThreshold-1; i++ {
+		l.RecordKeyFailure("uid:7")
+	}
+	if _, retry2 := l.RecordKeyFailure("uid:7"); retry2 <= retry {
+		t.Fatalf("second lockout %s should exceed first %s", retry2, retry)
+	}
+
+	l.RecordKeySuccess("uid:7")
+	if ok, _ := l.AllowKey("uid:7"); !ok {
+		t.Fatalf("success should clear key bucket")
+	}
+}

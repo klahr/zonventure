@@ -24,9 +24,11 @@ type loginTOTPRequest struct {
 // from the front-end's perspective this is just the second leg of
 // the login.
 //
-// Per-(ip, user) rate-limited via h.TOTPLimiter so a brute-force
-// attempt against the 6-digit code space gets locked out after a
-// handful of misses without affecting the password limiter.
+// Rate-limited via h.TOTPLimiter per (ip, user) and per user across
+// all ips, so a brute-force attempt against the 6-digit code space gets
+// locked out after a handful of misses — even one spread over many
+// addresses — without affecting the password limiter. Tripping the
+// account-wide lock also deletes the user's pending challenges.
 func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 	var req loginTOTPRequest
 	if !httpx.DecodeJSON(w, r, &req) {
@@ -49,7 +51,13 @@ func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 	if uidErr == nil {
 		limitKey = "uid:" + strconv.FormatInt(uid, 10)
 	}
-	if ok, retry := h.TOTPLimiter.Allow(ip, limitKey); !ok {
+	ok, retry := h.TOTPLimiter.Allow(ip, limitKey)
+	if ok && uidErr == nil {
+		// Account-wide bucket, independent of ip: rotating addresses
+		// must not buy fresh guesses against the 6-digit space.
+		ok, retry = h.TOTPLimiter.AllowKey(limitKey)
+	}
+	if !ok {
 		metrics.AuthSecondFactor.WithLabelValues("rate_limited").Inc()
 		Record(r.Context(), h.DB, AuditEvent{
 			Event: EventTOTPVerify, OK: false, IP: ip, UserAgent: ua,
@@ -82,19 +90,12 @@ func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "challenge has expired — start over")
 		return
 	case errors.Is(err, ErrTOTPInvalid), errors.Is(err, ErrTOTPReused):
-		_, retry := h.TOTPLimiter.RecordFailure(ip, limitKey)
+		h.recordTOTPFailure(r, ip, limitKey, uid, uidErr)
 		metrics.AuthSecondFactor.WithLabelValues("fail").Inc()
 		Record(r.Context(), h.DB, AuditEvent{
 			Event: EventTOTPVerify, OK: false, IP: ip, UserAgent: ua,
 			Reason: ReasonTOTPInvalid,
 		})
-		if retry > 0 {
-			// The pair-bucket caller couldn't tell from the error path
-			// whether RecordFailure has just locked them — the helper
-			// also returns retry > 0 for pre-existing locks, but the
-			// client sees a simple "wrong code" either way.
-			_ = retry
-		}
 		// A code that was right but already redeemed: the next one works.
 		if errors.Is(err, ErrTOTPReused) {
 			httpx.Error(w, http.StatusUnauthorized, "That code was already used. Wait for the next code in your authenticator app.")
@@ -103,7 +104,7 @@ func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusUnauthorized, "Wrong code. Enter the current code from your authenticator app.")
 		return
 	case errors.Is(err, ErrRecoveryCodeInvalid):
-		h.TOTPLimiter.RecordFailure(ip, limitKey)
+		h.recordTOTPFailure(r, ip, limitKey, uid, uidErr)
 		metrics.AuthSecondFactor.WithLabelValues("fail").Inc()
 		Record(r.Context(), h.DB, AuditEvent{
 			Event: EventTOTPRecoveryCodeUse, OK: false, IP: ip, UserAgent: ua,
@@ -133,6 +134,7 @@ func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.TOTPLimiter.RecordSuccess(ip, limitKey)
+	h.TOTPLimiter.RecordKeySuccess(limitKey)
 	// Reset password limiter too — same successful login, just with
 	// the second factor.
 	h.Limiter.RecordSuccess(ip, res.User.Username)
@@ -166,4 +168,21 @@ func (h *Handlers) LoginTOTP(w http.ResponseWriter, r *http.Request) {
 	})
 	SetCookie(w, token, CookieSecure(r, h.SecureCookie))
 	httpx.JSON(w, http.StatusOK, h.userResponse(r.Context(), res.User))
+}
+
+// recordTOTPFailure counts a wrong code or recovery code against both
+// the (ip, user) bucket and the account-wide bucket. When the latter
+// locks, every pending challenge for the user is dropped so the next
+// guess needs a fresh password login first.
+func (h *Handlers) recordTOTPFailure(r *http.Request, ip, limitKey string, uid int64, uidErr error) {
+	h.TOTPLimiter.RecordFailure(ip, limitKey)
+	if uidErr != nil {
+		return
+	}
+	if locked, _ := h.TOTPLimiter.RecordKeyFailure(limitKey); locked {
+		if err := DeleteTOTPChallengesForUser(r.Context(), h.DB, uid); err != nil {
+			logx.Error("auth.totp.lockout_purge_failed", "user_id", uid, "err", err.Error())
+		}
+		logx.Info("auth.totp.account_locked", "user_id", uid)
+	}
 }
