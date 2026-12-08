@@ -182,7 +182,7 @@ export function PhotosCard({ event, graph, photos, challenges, reload }: { event
             return (
               <div key={p.id} className="ev-photo">
                 <button type="button" className="ev-photo__img" title={t.t("Show larger")} aria-label={t.t("Show the photo from {{team}} larger", { team: p.team_name })} onClick={() => setBig(p)}>
-                  <img src={api.photoSrc(event.id, p.id)} alt={p.prompt || t.t("Team photo")} loading="lazy" />
+                  <img src={api.photoSrc(event.id, p.id, true)} alt={p.prompt || t.t("Team photo")} loading="lazy" />
                 </button>
                 <div className="ev-row-sm"><Pill tone={tone}>{label}</Pill><strong>{p.team_name}</strong></div>
                 <div className="cs-sub">{(p.node_title || stepTitle(graph, p.node)) + " · " + t.t("{{n}} points", { n: p.worth }) + " · " + fmtWhen(p.created_at, t.current())}</div>

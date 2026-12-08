@@ -153,3 +153,11 @@ export function coverOf(theme: string | undefined, url?: string): ThemeCover | u
   if (url) return { small: url, wide: url };
   return THEME_COVERS[theme ?? ""];
 }
+
+/**
+ * A cover's style for a .pv-cover element: the small picture on a phone,
+ * the wide one on a larger screen (see cover.css).
+ */
+export function coverStyle(cover: ThemeCover): Record<string, string> {
+  return { "--pv-cover-small": `url(${cover.small})`, "--pv-cover-wide": `url(${cover.wide})` };
+}

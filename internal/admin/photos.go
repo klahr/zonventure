@@ -14,6 +14,7 @@ import (
 	"github.com/klahr/zonventure/internal/auth"
 	"github.com/klahr/zonventure/internal/graph"
 	"github.com/klahr/zonventure/internal/httpx"
+	"github.com/klahr/zonventure/internal/imageutil"
 	"github.com/klahr/zonventure/internal/play"
 	"github.com/klahr/zonventure/internal/ws"
 )
@@ -110,7 +111,12 @@ func photoID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// EventPhotoImage serves one of the event's team pictures.
+// photoThumbDim is the longest side of a photo grid's thumbnail: a
+// 12rem cell on a 2x screen.
+const photoThumbDim = 400
+
+// EventPhotoImage serves one of the event's team pictures; with ?thumb=1
+// a small copy for the photo grid.
 //
 // GET /api/admin/events/{eventID}/photos/{photoID}/image
 func (h *Handlers) EventPhotoImage(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +139,11 @@ func (h *Handlers) EventPhotoImage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "loading photo failed", err)
 		return
+	}
+	if r.URL.Query().Get("thumb") != "" {
+		if small, smallMIME, err := imageutil.Shrink(content, photoThumbDim); err == nil {
+			content, mime = small, smallMIME
+		}
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, max-age=3600")

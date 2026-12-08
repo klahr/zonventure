@@ -18,4 +18,4 @@ export { setVectorMapLoader, type VectorMapLib } from "./vectorMap.ts";
 export { bearing, metresBetween } from "./geo.ts";
 export { fractionAt } from "./pictures.ts";
 export { STARTER_GROUPS, STARTER_THEMES } from "./starterThemes.ts";
-export { THEME_COVERS, coverOf, type ThemeCover } from "./covers.ts";
+export { THEME_COVERS, coverOf, coverStyle, type ThemeCover } from "./covers.ts";

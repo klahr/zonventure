@@ -330,7 +330,7 @@ export interface EventVersion {
 export const getEventVersion = (id: number, signal?: AbortSignal) => get<EventVersion>(E(id) + "/version", { signal });
 export const updateEventVersion = (id: number) => post<EventVersion>(E(id) + "/version/update");
 export const deleteMessage = (id: number, messageId: number) => request<void>(`${E(id)}/messages/${messageId}`, { method: "DELETE" });
-export const photoSrc = (id: number, photoId: number) => `${E(id)}/photos/${photoId}/image`;
+export const photoSrc = (id: number, photoId: number, thumb = false) => `${E(id)}/photos/${photoId}/image${thumb ? "?thumb=1" : ""}`;
 export const reviewPhoto = (id: number, photoId: number, status: string) => post<void>(`${E(id)}/photos/${photoId}/review`, { status });
 
 const T = (id: number) => `/api/admin/teams/${id}`;

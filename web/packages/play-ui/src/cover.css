@@ -4,8 +4,14 @@
 .pv-cover {
   position: relative;
   height: min(52vw, 16rem);
+  background-image: var(--pv-cover-wide);
   background-size: cover;
   background-position: 75% 30%;
+}
+@media (max-width: 600px) {
+  .pv-cover {
+    background-image: var(--pv-cover-small, var(--pv-cover-wide));
+  }
 }
 .pv-cover::after {
   content: "";
