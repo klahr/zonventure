@@ -59,6 +59,9 @@ func (h *Handlers) ImportTeams(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, "bad event id")
 		return
 	}
+	if _, ok := h.authorizeEvent(w, r, eventID); !ok {
+		return
+	}
 	if !h.requireEventOp(w, r.Context(), eventID, OpCreateTeam) {
 		return
 	}
