@@ -2,7 +2,9 @@ package admin_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/klahr/zonventure/internal/payments"
 )
@@ -23,8 +25,13 @@ func (recordingProvider) Name() string { return "recording" }
 
 func (p *recordingProvider) CreateCheckout(ctx context.Context, params payments.CheckoutParams) (payments.CheckoutSession, error) {
 	p.checkout = params
-	return payments.CheckoutSession{URL: "https://x/y", SessionID: "cs_rec"}, nil
+	// Like a real provider, every checkout gets its own session id:
+	// ticket_purchases.stripe_session_id is unique, so a test that buys
+	// twice must not see the same id come back.
+	return payments.CheckoutSession{URL: "https://x/y", SessionID: fmt.Sprintf("cs_rec_%d", recordedCheckouts.Add(1))}, nil
 }
+
+var recordedCheckouts atomic.Int64
 
 func (recordingProvider) VerifyAndParseWebhook(body []byte, headers http.Header) (payments.Event, error) {
 	return payments.Event{}, nil
