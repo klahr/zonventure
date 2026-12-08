@@ -124,7 +124,7 @@ func (h *Handlers) EventPhotoImage(w http.ResponseWriter, r *http.Request) {
 	}
 	var content []byte
 	var mime string
-	err := h.DB.QueryRowContext(r.Context(), `SELECT content, mime FROM team_photos WHERE id = $1 AND event_id = $2`, id, eventID).
+	err := h.DB.QueryRowContext(r.Context(), `SELECT content, mime FROM team_photos WHERE id = $1 AND event_id = $2 AND octet_length(content) > 0`, id, eventID).
 		Scan(&content, &mime)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "photo not found")

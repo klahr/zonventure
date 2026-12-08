@@ -550,7 +550,7 @@ func parseRecapTime(s string) (time.Time, error) {
 // recapPhotos lists the team's approved pictures, in the order taken.
 func recapPhotos(ctx context.Context, db *sql.DB, g *graph.Graph, teamID int64, resp *recapResponse) error {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, node, block_id FROM team_photos WHERE team_id = $1 AND status = 'approved' ORDER BY id`, teamID)
+		SELECT id, node, block_id FROM team_photos WHERE team_id = $1 AND status = 'approved' AND octet_length(content) > 0 ORDER BY id`, teamID)
 	if err != nil {
 		return err
 	}
@@ -591,7 +591,7 @@ func (h *Handlers) RecapPhoto(w http.ResponseWriter, r *http.Request) {
 		FROM team_photos p
 		JOIN teams t ON t.id = p.team_id
 		JOIN events ar ON ar.id = t.event_id
-		WHERE t.recap_token = $1 AND p.id = $2 AND p.status = 'approved'
+		WHERE t.recap_token = $1 AND p.id = $2 AND p.status = 'approved' AND octet_length(p.content) > 0
 		  AND (ar.state IN ('completed', 'cancelled')
 		       OR EXISTS (SELECT 1 FROM team_graph_state s WHERE s.team_id = t.id AND s.completed_at IS NOT NULL)
 		       OR EXISTS (SELECT 1 FROM event_rounds er

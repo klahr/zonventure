@@ -252,10 +252,30 @@ func (h *Handlers) Forget(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "wipe answers", err)
 		return
 	}
+	// Kit items handed to this player go back to their role (or to
+	// everyone), and codes they were showing to hand one on are void;
+	// otherwise the item stays held by a dead slot that no phone can use.
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM team_item_holders WHERE slot_id = $1`, slot.ID); err != nil {
+		httpx.ServerErr(w, http.StatusInternalServerError, "release items", err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM item_gifts WHERE from_slot = $1`, slot.ID); err != nil {
+		httpx.ServerErr(w, http.StatusInternalServerError, "drop item gifts", err)
+		return
+	}
 	// Pictures the player took and their votes. The points an approved
 	// picture earned stay: the team keeps its game, not the player's face.
+	// An approved picture's row is what marks the challenge done, so it
+	// stays as an empty marker; the image and the link to the player go.
 	if _, err := tx.ExecContext(r.Context(),
-		`DELETE FROM team_photos WHERE slot_id = $1`, slot.ID); err != nil {
+		`DELETE FROM team_photos WHERE slot_id = $1 AND status <> 'approved'`, slot.ID); err != nil {
+		httpx.ServerErr(w, http.StatusInternalServerError, "wipe photos", err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`UPDATE team_photos SET content = ''::bytea, slot_id = NULL WHERE slot_id = $1`, slot.ID); err != nil {
 		httpx.ServerErr(w, http.StatusInternalServerError, "wipe photos", err)
 		return
 	}
@@ -348,8 +368,6 @@ func (h *Handlers) publishTeamCompleted(ctx context.Context, tc teamContext) {
 		"team_name":       tc.TeamName,
 		"adventure_slug":  tc.AdventureSlug,
 		"adventure_title": h.adventureTitle(tc.AdventureSlug),
-		// The event's results fingerprint, for the receiver to keep.
-		"results_fingerprint": results.Sealed(ctx, h.DB, tc.EventID),
 	})
 }
 
@@ -360,6 +378,9 @@ func (h *Handlers) publishEventCompleted(ctx context.Context, tc teamContext) {
 		"event_id":        tc.EventID,
 		"adventure_slug":  tc.AdventureSlug,
 		"adventure_title": h.adventureTitle(tc.AdventureSlug),
+		// The event is sealed by now: its results fingerprint, for the
+		// receiver to keep.
+		"results_fingerprint": results.Sealed(ctx, h.DB, tc.EventID),
 	})
 }
 

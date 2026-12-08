@@ -342,7 +342,7 @@ func (h *Handlers) GetPlayPhoto(w http.ResponseWriter, r *http.Request) {
 	var content []byte
 	var mime string
 	err = h.DB.QueryRowContext(r.Context(), `
-		SELECT content, mime FROM team_photos WHERE id = $1 AND team_id = $2`, id, slot.TeamID).Scan(&content, &mime)
+		SELECT content, mime FROM team_photos WHERE id = $1 AND team_id = $2 AND octet_length(content) > 0`, id, slot.TeamID).Scan(&content, &mime)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, http.StatusNotFound, "no such photo")
 		return
