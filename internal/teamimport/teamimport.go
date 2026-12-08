@@ -186,6 +186,21 @@ func parentLabel(c string) bool {
 	return false
 }
 
+// Size caps Read enforces on any sheet, whatever format it came from.
+// A format's parser can hand over rows that share one backing slice
+// (an ODS repeated row), so the rows it returns can be far larger
+// than the upload; Read allocates per row and per member, so it
+// bounds the work itself. Real rosters are a few hundred rows of a
+// few dozen cells.
+const (
+	MaxRows           = 100_000
+	MaxCells          = 1_000_000
+	MaxMembersPerTeam = 1_000
+)
+
+// ErrTooLarge is Read's error for a sheet past one of its size caps.
+var ErrTooLarge = errors.New("teamimport: sheet too large to import")
+
 // Rows turns a sheet's rows into teams; see Read.
 func Rows(rows [][]string) ([]Team, error) {
 	s, err := Read(rows)
@@ -206,6 +221,15 @@ func Rows(rows [][]string) ([]Team, error) {
 func Read(rows [][]string) (Sheet, error) {
 	if len(rows) == 0 {
 		return Sheet{}, nil
+	}
+	if len(rows) > MaxRows {
+		return Sheet{}, ErrTooLarge
+	}
+	cells := 0
+	for _, row := range rows {
+		if cells += len(row); cells > MaxCells {
+			return Sheet{}, ErrTooLarge
+		}
 	}
 	cell := func(row []string, i int) string {
 		if i < 0 || i >= len(row) {
@@ -263,6 +287,9 @@ func Read(rows [][]string) (Sheet, error) {
 				at[team] = i
 				out = append(out, Team{Name: team, MemberNames: []string{}})
 			}
+			if len(out[i].MemberNames) >= MaxMembersPerTeam {
+				return Sheet{}, ErrTooLarge
+			}
 			out[i].MemberNames = append(out[i].MemberNames, SanitizeCellValue(strings.Join(parts, " ")))
 			if out[i].Email == "" {
 				out[i].Email = cell(row, mail)
@@ -308,6 +335,9 @@ func Read(rows [][]string) (Sheet, error) {
 				if m = strings.TrimSpace(m); m != "" {
 					members = append(members, SanitizeCellValue(m))
 				}
+			}
+			if len(members) > MaxMembersPerTeam {
+				return Sheet{}, ErrTooLarge
 			}
 			out = append(out, Team{Name: SanitizeCellValue(name), MemberNames: members, Email: cell(row, mail)})
 		}

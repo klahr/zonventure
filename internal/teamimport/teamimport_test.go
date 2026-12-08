@@ -1,6 +1,7 @@
 package teamimport
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -64,5 +65,34 @@ func TestRead_TeamPerRowEmail(t *testing.T) {
 	wantCols = []Column{{"", RoleTeam}, {"", RolePlayer}, {"", RolePlayer}}
 	if !reflect.DeepEqual(s.Columns, wantCols) || s.Teams[0].Email != "" {
 		t.Errorf("headerless = %+v, want columns %+v and no email", s, wantCols)
+	}
+}
+
+func TestRead_SizeCaps(t *testing.T) {
+	// One shared row of 10,000 cells, 200 times: few bytes of backing
+	// memory, but 2,000,000 cells for Read to walk.
+	wide := make([]string, 10_000)
+	for i := range wide {
+		wide[i] = "x"
+	}
+	rows := make([][]string, 200)
+	for i := range rows {
+		rows[i] = wide
+	}
+	if _, err := Read(rows); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too many cells: err = %v, want ErrTooLarge", err)
+	}
+	if _, err := Read(make([][]string, MaxRows+1)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too many rows: err = %v, want ErrTooLarge", err)
+	}
+	if _, err := Read([][]string{wide[:MaxMembersPerTeam+2]}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too many members in a row: err = %v, want ErrTooLarge", err)
+	}
+	class := [][]string{{"Group", "Name"}}
+	for range MaxMembersPerTeam + 1 {
+		class = append(class, []string{"Red", "x"})
+	}
+	if _, err := Read(class); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too many members in a class-list team: err = %v, want ErrTooLarge", err)
 	}
 }

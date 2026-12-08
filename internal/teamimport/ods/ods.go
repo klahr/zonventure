@@ -105,9 +105,16 @@ const maxDecompressedBytes = 50 << 20 // 50 MiB
 // columns; these caps are two orders of magnitude beyond any
 // legitimate input and explicit enough that an operator can spot the
 // rejection in logs.
+//
+// maxCellsTotal caps the product: each cap alone still lets one
+// row of 10,000 cells repeat 100,000 times, a billion cells from a
+// few hundred bytes of XML. The total counts every cell the parsed
+// rows hold, repeats included, because that is what the caller
+// (teamimport.Read) walks and allocates for.
 const (
 	maxRowsTotal  = 100_000
 	maxColsPerRow = 10_000
+	maxCellsTotal = 1_000_000
 )
 
 // errRepeatTooLarge is the single error every amplification site
@@ -197,6 +204,7 @@ func parseContent(r io.Reader) ([][]string, error) {
 	dec := xml.NewDecoder(r)
 	var (
 		rows         [][]string
+		cellsTotal   int64
 		insideTable  bool
 		seenAnyTable bool
 	)
@@ -234,21 +242,27 @@ func parseContent(r io.Reader) ([][]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Sparse-row collapse: a writer might encode "rows 5–999
+			// are empty" as a single repeated row with no cells.
+			// Replaying that 995 times would balloon the parsed
+			// rows slice for nothing — skip empty repeats before
+			// looking at the count, so a sheet whose trailing empty
+			// rows run to the writer's row limit still parses.
+			if isAllEmpty(cells) {
+				continue
+			}
 			repeats := row.RepeatedCount
 			if repeats <= 0 {
 				repeats = 1
 			}
-			if repeats > maxRowsTotal {
+			if repeats > maxRowsTotal || len(rows)+repeats > maxRowsTotal {
 				return nil, errRepeatTooLarge
 			}
-			// Sparse-row collapse: a writer might encode "rows 5–999
-			// are empty" as a single repeated row with no cells.
-			// Replaying that 995 times would balloon the parsed
-			// rows slice for nothing — skip empty repeats.
-			if isAllEmpty(cells) {
-				continue
-			}
-			if len(rows)+repeats > maxRowsTotal {
+			// Every repeat hands the caller another len(cells) cells
+			// to walk, so the product is what's bounded. Both factors
+			// are capped above, so the int64 product can't overflow.
+			cellsTotal += int64(repeats) * int64(len(cells))
+			if cellsTotal > maxCellsTotal {
 				return nil, errRepeatTooLarge
 			}
 			for i := 0; i < repeats; i++ {
@@ -265,25 +279,38 @@ func parseContent(r io.Reader) ([][]string, error) {
 // rather than disappearing. Repeats are capped at maxColsPerRow so
 // an attacker-controlled number-columns-repeated attribute can't
 // drive the slice past sane bounds.
+//
+// Empty cells are held back as a pending count and only written out
+// when a non-empty cell follows them: a run of empty repeated cells
+// at the row-end is a writer convention for "this row has no more
+// data" (LibreOffice pads to its column limit), and materializing it
+// would just produce trailing empty member names. Interior runs are
+// kept so a row with [name, "", "", member3] keeps its column
+// alignment.
 func flattenCells(cells []odsCell) ([]string, error) {
-	var out []string
+	var (
+		out     []string
+		pending int // empty cells not yet written out
+	)
 	for _, c := range cells {
 		text := cellText(c)
 		repeats := c.RepeatedCount
 		if repeats <= 0 {
 			repeats = 1
 		}
-		if repeats > maxColsPerRow {
+		if text == "" {
+			// Clamp so a long string of huge empty runs can't
+			// overflow; anything past the cap is rejected if a
+			// non-empty cell ever follows it.
+			pending = min(pending+min(repeats, maxColsPerRow+1), maxColsPerRow+1)
+			continue
+		}
+		if repeats > maxColsPerRow || len(out)+pending+repeats > maxColsPerRow {
 			return nil, errRepeatTooLarge
 		}
-		if len(out)+repeats > maxColsPerRow {
-			return nil, errRepeatTooLarge
+		for ; pending > 0; pending-- {
+			out = append(out, "")
 		}
-		// A run of empty repeated cells at the row-end is a writer
-		// convention for "this row has no more data" — preserving
-		// it would just produce trailing empty member names. Trim
-		// at row-shape time, but leave interior repeats so a row
-		// with [name, "", "", member3] keeps its column alignment.
 		for i := 0; i < repeats; i++ {
 			out = append(out, text)
 		}
