@@ -435,8 +435,9 @@ func (h *Handlers) UpdateAdventure(w http.ResponseWriter, r *http.Request) {
 		httpx.ServerErr(w, http.StatusInternalServerError, "update failed", err)
 		return
 	}
-	// Dev phones show the adventure's look and texts as they change.
-	h.pokeDevTeams(r.Context(), advID)
+	// Dev phones, and the phones and live boards of the adventure's open
+	// events, show its look and texts as they change.
+	h.pokeAdventureEvents(r.Context(), advID)
 	if len(held) > 0 {
 		// Held back for review: the console shows them as proposed.
 		httpx.JSON(w, http.StatusOK, map[string]any{"held_for_review": held})

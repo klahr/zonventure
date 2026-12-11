@@ -95,6 +95,10 @@ func (h *Handlers) applyTrailTheme(w http.ResponseWriter, ctx context.Context, s
 		httpx.ServerErr(w, http.StatusInternalServerError, "theme failed", err)
 		return false
 	}
+	var advID int64
+	if h.DB.QueryRowContext(ctx, `SELECT id FROM adventures WHERE slug = $1`, slug).Scan(&advID) == nil {
+		h.pokeAdventureEvents(ctx, advID)
+	}
 	return true
 }
 

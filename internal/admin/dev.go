@@ -264,3 +264,34 @@ func (h *Handlers) pokeDevTeams(ctx context.Context, advID int64) {
 func (h *Handlers) AdventureChanged(ctx context.Context, advID int64) {
 	h.pokeDevTeams(ctx, advID)
 }
+
+// pokeAdventureEvents tells every event still open on the adventure —
+// its dev events and every one not completed or cancelled — to look again,
+// after a change that applies at once rather than through a draft: its
+// look and texts (UpdateAdventure). Phones and live boards already
+// connected then pick up the new colours without a reconnect.
+func (h *Handlers) pokeAdventureEvents(ctx context.Context, advID int64) {
+	if h.Hub == nil {
+		return
+	}
+	rows, err := h.DB.QueryContext(ctx, `
+		SELECT ev.id FROM events ev JOIN adventures a ON a.slug = ev.adventure_slug
+		WHERE a.id = $1 AND (ev.dev OR ev.state NOT IN ('completed','cancelled'))
+	`, advID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			h.Hub.Publish(ws.EventTopic(id), "changed", nil)
+		}
+	}
+}
+
+// AdventureMetaChanged is pokeAdventureEvents for an adventure's meta or
+// look changed outside these handlers — by the MCP.
+func (h *Handlers) AdventureMetaChanged(ctx context.Context, advID int64) {
+	h.pokeAdventureEvents(ctx, advID)
+}

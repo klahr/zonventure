@@ -328,7 +328,7 @@ func updateAdventureMeta(ctx context.Context, s *Server, args json.RawMessage) (
 		return errorResult(err.Error()), nil
 	}
 	if s.Admin != nil {
-		s.Admin.AdventureChanged(ctx, advID)
+		s.Admin.AdventureMetaChanged(ctx, advID)
 	}
 	if len(held) > 0 {
 		body, _ := json.Marshal(map[string]any{"ok": true, "held_for_review": held,

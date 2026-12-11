@@ -179,4 +179,32 @@ func TestColors(t *testing.T) {
 			t.Fatalf("snapshot colours = %+v", *snap.Colors)
 		}
 	})
+
+	t.Run("open live board follows a change", func(t *testing.T) {
+		admin := admin.in(t)
+		// A board already connected gets a fresh snapshot with the new
+		// colours, without reconnecting.
+		c := dialWS(t, ts, "/ws/live/"+liveToken, nil)
+		defer c.Close(websocket.StatusNormalClosure, "")
+		recvKind(t, c, "snapshot", 2*time.Second)
+		const newAccent = "#ff8800"
+		if s := admin.do("PATCH", "/api/admin/adventures/demo",
+			map[string]any{"accent_color": newAccent}, nil); s != 204 {
+			t.Fatalf("PATCH accent = %d", s)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			m := recvKind(t, c, "snapshot", time.Until(deadline))
+			var snap struct {
+				Colors *struct {
+					Accent string `json:"accent"`
+				} `json:"colors"`
+			}
+			json.Unmarshal(m.Data, &snap)
+			if snap.Colors != nil && snap.Colors.Accent == newAccent {
+				return
+			}
+		}
+		t.Fatalf("open board never showed the new accent")
+	})
 }
