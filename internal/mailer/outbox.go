@@ -260,11 +260,11 @@ func (o *Outbox) claimNext(ctx context.Context) (*claimedMail, error) {
 // and another worker picks it up.
 func (o *Outbox) deliver(ctx context.Context, c *claimedMail) {
 	msg := Message{
-		To:       []string{c.toAddr},
-		Subject:  c.subject,
-		Text:     c.bodyText,
-		HTML:     c.bodyHTML,
-		ReplyTo:  c.replyTo,
+		To:          []string{c.toAddr},
+		Subject:     c.subject,
+		Text:        c.bodyText,
+		HTML:        c.bodyHTML,
+		ReplyTo:     c.replyTo,
 		FromName:    c.fromName,
 		Attachments: c.atts,
 	}

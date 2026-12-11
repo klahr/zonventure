@@ -35,7 +35,7 @@ export function ActivityFeed({ items, event, graph, now, ago = Ago }: { items: A
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 const num = (v: unknown) => (typeof v === "number" ? v : 0);
 
-type LineProps = { e: Activity; slug: string; title: string | undefined; step: string; now?: number; ago: AgoType };
+type LineProps = { e: Activity; slug: string; title: string | undefined; step: string; now?: number | undefined; ago: AgoType };
 
 // A logged entry doesn't change; only the team's current name comes with it.
 const sameLine = (a: LineProps, b: LineProps) =>

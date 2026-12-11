@@ -575,7 +575,7 @@ func (h *Handlers) chargeDueBills(ctx context.Context, orgID int64) {
 		}
 		res, err := cb.ChargeCard(ctx, payments.CardChargeParams{
 			CustomerID: d.customer, PaymentMethodID: d.card, AmountCents: d.amount, Currency: d.currency,
-			Description:    "Zonventure teams, " + d.period,
+			Description: "Zonventure teams, " + d.period,
 			// The card is part of the key: saving a new card resets attempts,
 			// and Stripe rejects a reused key sent with another payment method.
 			IdempotencyKey: fmt.Sprintf("bill-%d-%s-try-%d", d.id, d.card, d.attempts+1),
