@@ -29,7 +29,7 @@ type stubProvider struct {
 
 func (s *stubProvider) Name() string { return "stub" }
 func (s *stubProvider) CreateCheckout(ctx context.Context, p payments.CheckoutParams) (payments.CheckoutSession, error) {
-	return payments.CheckoutSession{URL: "https://stub", SessionID: "stub_sess"}, nil
+	return payments.CheckoutSession{URL: "https://stub", SessionID: fakeSessionID("stub_sess")}, nil
 }
 func (s *stubProvider) VerifyAndParseWebhook(body []byte, headers http.Header) (payments.Event, error) {
 	return payments.Event{}, nil

@@ -62,16 +62,18 @@ func (h *Handlers) WSLive(w http.ResponseWriter, r *http.Request) {
 			conn.SendKind("tracks", tracks)
 		}
 	}
-	push := func() {
+	push := func(since time.Time) {
 		// Shared with every other viewer of this board (liveFrame).
-		frame, on, status := h.liveFrame(conn.Context(), token, eventID)
+		frame, on, status := h.liveFrame(conn.Context(), token, eventID, since)
 		if status == http.StatusOK {
 			mapOn.Store(on)
 			conn.Send(frame)
 		}
 		pushTracks()
 	}
-	push()
+	// The first snapshot is built after this viewer connected, never
+	// one cached from before: see liveFrame.
+	push(time.Now())
 
 	// The client never sends anything, but the connection must still be
 	// read: the ping in ws.Conn only sees its pong while a Read is in
@@ -105,7 +107,7 @@ func (h *Handlers) WSLive(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	go ws.Coalesce(conn.Context(), pings, time.Second, pushTracks)
-	ws.Coalesce(conn.Context(), changes, time.Second, push)
+	ws.Coalesce(conn.Context(), changes, time.Second, func() { push(time.Time{}) })
 }
 
 // liveHeartbeat is how often WSLive sends a heartbeat frame. live.html

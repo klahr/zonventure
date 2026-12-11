@@ -28,10 +28,17 @@ func (p *recordingProvider) CreateCheckout(ctx context.Context, params payments.
 	// Like a real provider, every checkout gets its own session id:
 	// ticket_purchases.stripe_session_id is unique, so a test that buys
 	// twice must not see the same id come back.
-	return payments.CheckoutSession{URL: "https://x/y", SessionID: fmt.Sprintf("cs_rec_%d", recordedCheckouts.Add(1))}, nil
+	return payments.CheckoutSession{URL: "https://x/y", SessionID: fakeSessionID("cs_rec")}, nil
 }
 
-var recordedCheckouts atomic.Int64
+var fakeCheckouts atomic.Int64
+
+// fakeSessionID is a fresh checkout session id for a fake provider:
+// ticket_purchases.stripe_session_id is unique, so a fake that returns
+// the same id twice fails the second purchase of a test that buys twice.
+func fakeSessionID(prefix string) string {
+	return fmt.Sprintf("%s_%d", prefix, fakeCheckouts.Add(1))
+}
 
 func (recordingProvider) VerifyAndParseWebhook(body []byte, headers http.Header) (payments.Event, error) {
 	return payments.Event{}, nil

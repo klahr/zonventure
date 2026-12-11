@@ -37,13 +37,21 @@ type liveEntry struct {
 const liveKept = 256
 
 // liveFrame returns the encoded "snapshot" frame for token, and whether the
-// event shows its map, from a build started after both the event topic's
-// last publish and liveSnapshotAge ago. Concurrent callers share one
+// event shows its map, from a build started after the event topic's last
+// publish, liveSnapshotAge ago and since. Concurrent callers share one
 // build. status is buildLive's; a failed build is not kept.
-func (h *Handlers) liveFrame(ctx context.Context, token string, eventID int64) (frame []byte, showMap bool, status int) {
+//
+// A viewer that has just connected passes its connect time as since: the
+// hub only records publishes while someone listens, and some changes (an
+// adventure's look) publish nothing, so a frame built before it connected
+// may miss what changed while no board was open.
+func (h *Handlers) liveFrame(ctx context.Context, token string, eventID int64, since time.Time) (frame []byte, showMap bool, status int) {
 	fresh := h.Hub.LastPublish(ws.EventTopic(eventID))
 	if floor := time.Now().Add(-liveSnapshotAge); floor.After(fresh) {
 		fresh = floor
+	}
+	if since.After(fresh) {
+		fresh = since
 	}
 	c := &h.live
 	c.mu.Lock()

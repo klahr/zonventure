@@ -642,7 +642,7 @@ type fakeProvider struct{}
 
 func (fakeProvider) Name() string { return "fake" }
 func (fakeProvider) CreateCheckout(ctx context.Context, p payments.CheckoutParams) (payments.CheckoutSession, error) {
-	return payments.CheckoutSession{URL: "https://fake/checkout", SessionID: "cs_fake"}, nil
+	return payments.CheckoutSession{URL: "https://fake/checkout", SessionID: fakeSessionID("cs_fake")}, nil
 }
 func (fakeProvider) VerifyAndParseWebhook(body []byte, headers http.Header) (payments.Event, error) {
 	return payments.Event{}, nil

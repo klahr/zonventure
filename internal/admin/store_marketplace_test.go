@@ -34,7 +34,7 @@ func (m *marketProvider) CreateCheckout(_ context.Context, p payments.CheckoutPa
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.checkouts = append(m.checkouts, p)
-	return payments.CheckoutSession{URL: "https://fake/checkout", SessionID: "cs_market"}, nil
+	return payments.CheckoutSession{URL: "https://fake/checkout", SessionID: fakeSessionID("cs_market")}, nil
 }
 func (m *marketProvider) Refund(_ context.Context, p payments.RefundParams) (payments.Refund, error) {
 	m.mu.Lock()
